@@ -257,13 +257,13 @@ Click on any saved lesson to enter the Practice Studio. Choose your mode:
 
 | Mode | How It Works | Best For |
 |:---|:---|:---|
-| **🎯 Listen-and-Repeat** | Select one or more continuous sentences with checkboxes. The video plays through your selection and auto-pauses so you can repeat the full passage | Beginners & intermediate learners, precise pronunciation and recall |
+| **🎯 Listen-and-Repeat** | Select one or more continuous sentences with checkboxes. Video synchronizes reliably via seek-guard to play through your selection and auto-pause, so you can repeat the full passage | Beginners & intermediate learners, precise pronunciation and recall |
 | **🌊 Simultaneous Shadowing** | Put on headphones. The video plays continuously and you speak along in real time (up to 60 minutes). When the video ends, the microphone stays active until you click **Finish Recording** | Intermediate/advanced learners, natural speaking speed and rhythm |
 
 ### 3. Practice and Get Feedback
 
 1. **Speak** — The AI shows your recognized speech in real time. In Simultaneous mode, natural pause-aligned chunks stream live while you speak.
-2. **Click "Finish Recording"** — Your complete speech is saved and transcribed.
+2. **Click "Finish Recording"** — EchoLearning drains and transcribes your complete speech reliably without arbitrary timeouts. During finalization, an adaptive drain counter shows live progress (`Transcribing remaining audio (N chunk(s) left)...`) until every sentence is captured.
 3. **Click "Analyze Shadowing Result"** — Get your comprehensive performance score and AI coaching.
 
 ### 4. Read Your Score
@@ -300,7 +300,15 @@ EchoLearning uses **science-backed, mode-adaptive scoring** tailored to each pra
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-Each word is color-coded: ✅ green (Matched), 🔵 dashed gray (STT Note), 🟡 yellow (Substituted), 🔴 red (Omitted), ⚪ slate (Added), and 🟣 indigo (Self-repair — natural false starts unpenalized!). Click any word to hear offline pronunciation (**Hear Model**) or play the original video segment (**Hear in Video Clip**).
+#### 🔍 Intuitive Furigana-Style Transcript Comparison
+Instead of a crowded badge wall, EchoLearning displays a flowing **Transcript Comparison** view where target corrections float cleanly above your spoken words like Furigana (`<ruby>` annotations):
+- **Matched Words:** Rendered cleanly as natural text.
+- **Substituted Words:** Highlighted with an amber wavy underline with the expected correction floating directly above in emerald green (`↑correction`). Click either the word or the correction to hear offline pronunciation (**Hear Model**) or play the original video segment (**Hear in Video Clip**)!
+- **Omitted Words:** Marked with a red caret (`⌄`) with the missed word floating above in red (`↑word`). Click to hear offline pronunciation!
+- **Added Words:** Rendered in muted strikethrough.
+- **Self-Repairs:** Shown in italicized indigo (natural self-corrections are recognized and unpenalized!).
+- **STT Notes:** Subtle dotted underline for recognizer ambiguity.
+- **View Original Target:** Toggle the full reference transcript anytime with a single click.
 
 ---
 
@@ -935,13 +943,13 @@ cd EchoLearning
 
 | モード | 仕組み | こんな練習におすすめ |
 |:---|:---|:---|
-| **🎯 Listen-and-Repeat（聴いてから復唱）** | チェックボックスで1文または複数文を連続選択。選択した範囲をまとめて連続再生後に自動一時停止し、まとめて復唱します | 初級〜中級の方、丁寧な発音や語順の記憶トレーニングに最適 |
+| **🎯 Listen-and-Repeat（聴いてから復唱）** | チェックボックスで1文または複数文を連続選択。シークガード（Seek-Guard）により最初の文から正確に同期再生され、選択範囲の末尾で自動一時停止するため、安心して文段全体を復唱できます | 初級〜中級の方、丁寧な発音や語順の記憶トレーニングに最適 |
 | **🌊 Simultaneous Shadowing（同時シャドーイング）** | ヘッドホンを着用して練習します。動画を止めずに再生し続け、リアルタイムで動画に合わせて発声します（最長60分まで）。動画が終了しても録音は途切れず、手動で**「Finish Recording」**をクリックするまで自由に発話できます | 中級・上級者の方、自然なスピーキング速度とリズム感を身につけたいとき |
 
 ### 3. 声を出して練習し、フィードバックをもらう
 
 1. **話す** — AIがあなたの声をリアルタイムで文字認識して画面に表示します。同時シャドーイングでは自然なポーズに合わせて自動でリアルタイムストリーミング認識されます。
-2. **「Finish Recording」（録音終了）をクリック** — あなたが話した全体の内容が文字起こしされ、完全な音声が保存されます。
+2. **「Finish Recording」（録音終了）をクリック** — 録音の途切れや25秒での強制打ち切りなく、全発話が確実に処理されます。完了処理中には残りチャンク数（`Transcribing remaining audio (N chunk(s) left)...`）がリアルタイム表示されます。
 3. **「Analyze Shadowing Result」（シャドーイング結果を分析）をクリック** — あなたのスピーキング評価スコアとAIコーチの助言が算出されます。
 
 ### 4. スコアを確認する
@@ -978,7 +986,15 @@ EchoLearningは、練習スタイルに応じた**音声科学に基づくモー
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-単語ごとに色分けされて表示されます：✅ 緑色（正解）、🔵 点線グレー（STT認識揺らぎ注記）、🟡 黄色（誤った単語）、🔴 赤色（聞き落とし・未発話）、⚪ スレート色（余計な挿入語）、🟣 インディゴ（自己修復・言い直し：内容減点なし！）。単語をクリックするとオフライン音声合成（**Hear Model**）や元動画の該当クリップ（**Hear in Video Clip**）を再生できます。
+#### 🔍 直感的なふりがな形式のテキスト比較ビュー（Transcript Comparison）
+従来の雑多なバッジ表示に代わり、EchoLearningは実際の発話の上に期待される正解単語がふりがなのように浮かぶ **Transcript Comparison（テキスト比較）** 表示を採用しています：
+- **正解単語（Matched）：** 自然なフォントでそのまま表示されます。
+- **誤置換単語（Substituted）：** 琥珀色の波線下線が引かれ、その真上にエメラルドグリーンの正解単語（`↑正解`）がふりがな形式で表示されます。単語をクリックするとオフライン音声合成（**Hear Model**）や元動画の該当クリップ（**Hear in Video Clip**）ですぐに正しい発音を確認できます！
+- **聞き落とし単語（Omitted）：** 赤いキャレット（`⌄`）の真上に赤い文字（`↑未発話単語`）が浮かびます。クリックして発音を確認できます。
+- **余計な挿入語（Added）：** 控えめな打ち消し線で表示されます。
+- **自己修復・言い直し（Self-Repair）：** 斜体インディゴで表示され、内容点は一切減点されません。
+- **STT揺らぎ注記（STT Note）：** 音声認識特有の曖昧さを点線下線で区別表示します。
+- **原文表示の切り替え（View Original Target）：** ワンクリックで元の英文・日本文字幕テキストを折りたたみ/展開できます。
 
 ---
 
@@ -1614,13 +1630,13 @@ cd EchoLearning
 
 | 模式 | 運作方式 | 最適合對象 |
 |:---|:---|:---|
-| **🎯 逐句聆聽跟讀 (Listen-and-Repeat)** | 透過核取方塊選擇單句或多句連續段落。影片會順暢連續播放所選句子並自動暫停，讓你從容複誦整段內容 | 初學者與中階學習者、雕琢精準發音與語音記憶 |
+| **🎯 逐句聆聽跟讀 (Listen-and-Repeat)** | 透過核取方塊連續選擇單句或多句。內建 Seek-Guard 同步機制確保影片由首句精準播放至選取末尾並自動暫停，讓你從容完整複誦整段內容 | 初學者與中階學習者、雕琢精準發音與語音記憶 |
 | **🌊 同步影子跟讀 (Simultaneous Shadowing)** | 請戴上耳機。影片不間斷連續播放，你即時同步跟讀（最長支援 60 分鐘）。影片播完後麥克風仍維持錄音，直到你手動點擊 **「Finish Recording」** | 中高階學習者、訓練口語流利度、即時反應與節奏感 |
 
 ### 3. 開口練習並取得回饋
 
 1. **開口說話** — AI 會即時顯示辨識到的語音文字。同步影子跟讀模式會在自然的靜音停頓點分段串流辨識。
-2. **點擊「Finish Recording（結束錄音）」** — 系統會保存並轉錄你的完整音訊。
+2. **點擊「Finish Recording（結束錄音）」** — 系統提供全佇列自適應轉錄排空，無 25 秒超時截斷問題，並即時顯示剩餘處理進度（`Transcribing remaining audio (N chunk(s) left)...`），完整保留全量發音。
 3. **點擊「Analyze Shadowing Result（分析跟讀成效）」** — 取得結合語音科學的深度評分與 AI 家教專屬建議。
 
 ### 4. 解讀你的成績單
@@ -1657,7 +1673,15 @@ EchoLearning 採用符合語音科學的**模式適應型評分機制 (Mode-Adap
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-每個單字都會以顏色標示狀態：✅ 綠色（正確匹配）、🔵 虛線灰色（語音辨識微調註記）、🟡 黃色（用詞替換）、🔴 紅色（漏唸）、⚪ 石板灰（多餘添加詞）、🟣 靛藍色（自我修復：不扣內容分！）。點擊單字可播放離線語音合成示範（**Hear Model**）或跳轉至影片原始片段對照（**Hear in Video Clip**）。
+#### 🔍 直覺流暢的振假名式逐字對照視圖（Transcript Comparison）
+捨棄傳統繁雜冗長的多標籤牆，EchoLearning 採用直覺優雅的**振假名（Furigana）風格逐字稿對照視圖**（`<ruby>` 標註），讓標準答案與糾錯文字直接浮現在發音字詞上方：
+- **完全吻合 (Matched)：** 自然排版顯示，閱讀零負擔。
+- **用詞替換 (Substituted)：** 底部標注琥珀色波浪底線，上方以翠綠色標註標準正解單字（`↑correct`）。點擊字詞或正解即可播放離線語音示範 (**Hear Model**) 或跳轉至影片原始片段對照 (**Hear in Video Clip**)！
+- **遺漏跳過 (Omitted)：** 標注紅色插入符號（`⌄`），上方以紅色浮現被漏唸的單字（`↑word`）。點擊即可即時聽示範！
+- **多餘添加 (Added)：** 以低對比刪除線呈現。
+- **自我修復 (Self-Repair)：** 標註為斜體靛藍色，自然口誤重說完全不扣內容分。
+- **STT 辨識微調 (STT Note)：** 虛線底線區分語音辨識器邊界差異。
+- **查看原始課件 (View Original Target)：** 提供折疊按鈕，隨時一鍵展開對照原始字幕。
 
 ---
 
@@ -2293,13 +2317,13 @@ cd EchoLearning
 
 | 模式 | 运作方式 | 最佳适用场景 |
 |:---|:---|:---|
-| **🎯 逐句听读跟读 (Listen-and-Repeat)** | 通过勾选复选框连续选择单句或多句。视频将顺畅连续播放所选内容并自动暂停，方便你完整复述所选文段 | 初学者与中阶学习者、追求精细纠音与语篇记忆 |
+| **🎯 逐句听读跟读 (Listen-and-Repeat)** | 通过复选框连续选择单句或多句。内置 Seek-Guard 机制确保视频从第一句准确定位播放至末尾并自动暂停，方便你完整复述所选文段 | 初学者与中阶学习者、追求精细纠音与语篇记忆 |
 | **🌊 流式同步跟读 (Simultaneous Shadowing)** | 请佩戴耳机。视频不间断连续播放，你实时同步开口跟读（单次最长支持 60 分钟）。视频播放完毕后录音仍保持开启，直到你手动点击 **“完成录音” (Finish Recording)** | 中高阶学习者、强化语流流利度、实时语感与节奏感 |
 
 ### 3. 开口练习并获取反馈
 
 1. **开口发音** —— AI 会实时展示语音转文字的结果。流式同步跟读模式会在自然的静音停顿间隙分段转录。
-2. **点击“完成录音” (Finish Recording)** —— 系统将完整保存并转录你的全量发音。
+2. **点击“完成录音” (Finish Recording)** —— 系统采用全队列自适应排空转录，彻底消除 25 秒强制截断，并在转录期间实时展示剩余进度（`Transcribing remaining audio (N chunk(s) left)...`），完整保留全量发音。
 3. **点击“分析跟读表现” (Analyze Shadowing Result)** —— 获取融合语音科学的深度评分报告与 AI 私教建议。
 
 ### 4. 解读你的得分
@@ -2336,7 +2360,15 @@ EchoLearning 采用符合语音科学的**模式自适应评分机制 (Mode-Adap
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-文本中每个单词均有颜色高亮标注：✅ 绿色（精准匹配）、🔵 虚线灰色（语音识别微调注记）、🟡 黄色（读错词汇）、🔴 红色（遗漏跳过）、⚪ 石板灰（多余添加词）、🟣 靛蓝色（自我修正：不扣文本分！）。点击单词可即时播放离线语音合成朗读（**Hear Model**）或定位播放原视频对应文段（**Hear in Video Clip**）。
+#### 🔍 直观优雅的振假名式逐字对照视图（Transcript Comparison）
+摒弃以往杂乱堆叠的标签徽章墙，EchoLearning 采用直观优雅的**振假名（Furigana）风格文本对照视图**（`<ruby>` 标注），让标准答案与纠错文字直接悬浮在发音词汇上方：
+- **精准匹配 (Matched)：** 自然排版显示，清晰流畅。
+- **读错替换 (Substituted)：** 底部标注琥珀色波浪下划线，上方以翠绿色标注正确范例词汇（`↑correct`）。点击词汇或纠正提示即可播放离线真人发音 (**Hear Model**) 或跳转至原视频片段对齐播放 (**Hear in Video Clip**)！
+- **遗漏跳过 (Omitted)：** 标注红色插入角标（`⌄`），上方以红色悬浮被遗漏的单词（`↑word`）。点击即可即时纠正发音！
+- **多余添加 (Added)：** 浅灰色删除线呈现。
+- **自我修正 (Self-Repair)：** 标注为斜体靛蓝色，自发性口误重读完全不扣文本分。
+- **STT 识别注记 (STT Note)：** 虚线下划线区分语音识别边界歧义。
+- **查看原始课件 (View Original Target)：** 支持折叠切换，随时一键展开对照原文字幕。
 
 ---
 

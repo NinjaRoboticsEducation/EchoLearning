@@ -594,7 +594,7 @@ def _detect_phonetic_multipliers(
     # Map digraphs sh -> ʃ and th -> θ so SequenceMatcher aligns them cleanly
     t_mapped = t_phon.replace("sh", "ʃ").replace("th", "θ")
     s_mapped = s_phon.replace("sh", "ʃ").replace("th", "θ")
-    opcodes = difflib.SequenceMatcher(None, t_mapped, s_mapped).get_opcodes()
+    opcodes = difflib.SequenceMatcher(None, t_mapped, s_mapped, autojunk=False).get_opcodes()
     saw_low_fl = False
     for tag, a1, a2, b1, b2 in opcodes:
         if tag != "replace":
@@ -615,6 +615,187 @@ def _detect_phonetic_multipliers(
         fl_tag = "low_fl_interdental"
 
     return onset_mult, fl_mult, fl_tag, onset_mismatch
+
+
+def _align_replace_span(
+    t_norms_slice: list[str],
+    s_norms_slice: list[str],
+) -> list[tuple[str, int, int, float]]:
+    """Aligns target and spoken tokens inside a replace opcode by phonetic similarity."""
+    n = len(t_norms_slice)
+    m = len(s_norms_slice)
+    if n == 1 and m == 1:
+        sim = difflib.SequenceMatcher(
+            None, t_norms_slice[0], s_norms_slice[0], autojunk=False
+        ).ratio()
+        return [("pair", 0, 0, sim)]
+
+    if n * m > 2500:
+        pair_count = min(n, m)
+        steps: list[tuple[str, int, int, float]] = [
+            (
+                "pair",
+                k,
+                k,
+                difflib.SequenceMatcher(
+                    None, t_norms_slice[k], s_norms_slice[k], autojunk=False
+                ).ratio(),
+            )
+            for k in range(pair_count)
+        ]
+        for k in range(pair_count, n):
+            steps.append(("omit", k, -1, 0.0))
+        for k in range(pair_count, m):
+            steps.append(("insert", -1, k, 0.0))
+        return steps
+
+    sims = [
+        [
+            difflib.SequenceMatcher(
+                None, t_norms_slice[i], s_norms_slice[j], autojunk=False
+            ).ratio()
+            for j in range(m)
+        ]
+        for i in range(n)
+    ]
+    dp = [[0.0] * (m + 1) for _ in range(n + 1)]
+    choice: list[list[str]] = [[""] * (m + 1) for _ in range(n + 1)]
+
+    for i in range(n - 1, -1, -1):
+        choice[i][m] = "omit"
+    for j in range(m - 1, -1, -1):
+        choice[n][j] = "insert"
+
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            pair_score = 0.5 + sims[i][j] + dp[i + 1][j + 1]
+            omit_score = dp[i + 1][j]
+            insert_score = dp[i][j + 1]
+            if pair_score >= omit_score and pair_score >= insert_score:
+                dp[i][j] = pair_score
+                choice[i][j] = "pair"
+            elif omit_score >= insert_score:
+                dp[i][j] = omit_score
+                choice[i][j] = "omit"
+            else:
+                dp[i][j] = insert_score
+                choice[i][j] = "insert"
+
+    steps = []
+    i = 0
+    j = 0
+    while i < n or j < m:
+        act = choice[i][j]
+        if act == "pair":
+            steps.append(("pair", i, j, sims[i][j]))
+            i += 1
+            j += 1
+        elif act == "omit":
+            steps.append(("omit", i, -1, 0.0))
+            i += 1
+        else:
+            steps.append(("insert", -1, j, 0.0))
+            j += 1
+    return steps
+
+
+def _myers_opcodes(
+    a: list[str],
+    b: list[str],
+    max_edits: int = 400,
+) -> list[tuple[str, int, int, int, int]] | None:
+    """Computes minimum-edit opcodes via Myers diff; returns None if edits exceed max_edits."""
+    n, m = len(a), len(b)
+    if n == 0 and m == 0:
+        return []
+    if n == 0:
+        return [("insert", 0, 0, 0, m)]
+    if m == 0:
+        return [("delete", 0, n, 0, 0)]
+
+    limit = min(n + m, max_edits)
+    v: dict[int, int] = {1: 0}
+    trace: list[dict[int, int]] = []
+    solved_d: int | None = None
+
+    for d in range(limit + 1):
+        trace.append(dict(v))
+        for k in range(-d, d + 1, 2):
+            if k == -d or (k != d and v.get(k - 1, -1) < v.get(k + 1, -1)):
+                x = v[k + 1]
+            else:
+                x = v[k - 1] + 1
+            y = x - k
+            while x < n and y < m and a[x] == b[y]:
+                x += 1
+                y += 1
+            v[k] = x
+            if x >= n and y >= m:
+                solved_d = d
+                break
+        if solved_d is not None:
+            break
+
+    if solved_d is None:
+        return None
+
+    edits: list[tuple[str, int, int, int, int]] = []
+    cx, cy = n, m
+    for bd in range(solved_d, 0, -1):
+        bv = trace[bd]
+        ck = cx - cy
+        if ck == -bd or (ck != bd and bv.get(ck - 1, -1) < bv.get(ck + 1, -1)):
+            pk = ck + 1
+        else:
+            pk = ck - 1
+        px = bv[pk]
+        py = px - pk
+        while cx > px and cy > py:
+            edits.append(("equal", cx - 1, cx, cy - 1, cy))
+            cx -= 1
+            cy -= 1
+        if cx > px:
+            edits.append(("delete", cx - 1, cx, cy, cy))
+            cx -= 1
+        elif cy > py:
+            edits.append(("insert", cx, cx, cy - 1, cy))
+            cy -= 1
+
+    while cx > 0 and cy > 0:
+        edits.append(("equal", cx - 1, cx, cy - 1, cy))
+        cx -= 1
+        cy -= 1
+
+    edits.reverse()
+    opcodes: list[tuple[str, int, int, int, int]] = []
+    idx = 0
+    num_edits = len(edits)
+    while idx < num_edits:
+        tag, i1, i2, j1, j2 = edits[idx]
+        if tag == "equal":
+            end = idx + 1
+            while end < num_edits and edits[end][0] == "equal":
+                i2 = edits[end][2]
+                j2 = edits[end][4]
+                end += 1
+            opcodes.append(("equal", i1, i2, j1, j2))
+            idx = end
+        else:
+            run_i1, run_i2 = i1, i2
+            run_j1, run_j2 = j1, j2
+            end = idx + 1
+            while end < num_edits and edits[end][0] != "equal":
+                run_i2 = max(run_i2, edits[end][2])
+                run_j2 = max(run_j2, edits[end][4])
+                end += 1
+            if run_i1 < run_i2 and run_j1 < run_j2:
+                opcodes.append(("replace", run_i1, run_i2, run_j1, run_j2))
+            elif run_i1 < run_i2:
+                opcodes.append(("delete", run_i1, run_i2, run_j1, run_j2))
+            elif run_j1 < run_j2:
+                opcodes.append(("insert", run_i1, run_i2, run_j1, run_j2))
+            idx = end
+    return opcodes
 
 
 def compute_deterministic_word_diff(
@@ -639,7 +820,10 @@ def compute_deterministic_word_diff(
         for idx, t in enumerate(target_tokens)
     ]
 
-    matcher = difflib.SequenceMatcher(None, t_norms, s_norms)
+    matcher = difflib.SequenceMatcher(None, t_norms, s_norms, autojunk=False)
+    opcodes = _myers_opcodes(t_norms, s_norms)
+    if opcodes is None:
+        opcodes = matcher.get_opcodes()
     diff_items: list[dict[str, Any]] = []
     word_analysis: list[dict[str, Any]] = []
     priority_candidates: list[dict[str, Any]] = []
@@ -728,7 +912,7 @@ def compute_deterministic_word_diff(
                 }
             )
 
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal":
             for idx in range(i1, i2):
                 tok = target_tokens[idx]
@@ -755,17 +939,27 @@ def compute_deterministic_word_diff(
         elif tag == "replace":
             t_slice = target_tokens[i1:i2]
             s_slice = spoken_tokens[j1:j2]
-            pair_count = min(len(t_slice), len(s_slice))
+            adj_norms_rep = [
+                t_norms[idx]
+                for idx in range(max(0, i1 - 1), min(len(t_norms), i2 + 1))
+            ]
+            steps = _align_replace_span(t_norms[i1:i2], s_norms[j1:j2])
 
-            for k in range(pair_count):
-                t_idx = i1 + k
-                t_tok = t_slice[k]
-                s_tok = s_slice[k]
+            for step_kind, t_rel, s_rel, sim in steps:
+                if step_kind == "omit":
+                    _add_omitted(i1 + t_rel, t_slice[t_rel])
+                    continue
+                if step_kind == "insert":
+                    _add_extra_spoken(s_slice[s_rel], s_norms[j1 + s_rel], adj_norms_rep)
+                    continue
+
+                t_idx = i1 + t_rel
+                t_tok = t_slice[t_rel]
+                s_tok = s_slice[s_rel]
                 t_phon = t_norms[t_idx]
-                s_phon = s_norms[j1 + k]
+                s_phon = s_norms[j1 + s_rel]
                 w_i = t_weights[t_idx]
                 is_content = w_i >= 1.0
-                sim = difflib.SequenceMatcher(None, t_phon, s_phon).ratio()
 
                 onset_mult, fl_mult, fl_tag, onset_mismatch = _detect_phonetic_multipliers(
                     t_phon,
@@ -829,17 +1023,6 @@ def compute_deterministic_word_diff(
                         "index": t_idx,
                     }
                 )
-
-            # Fix R07: handle unequal replace spans explicitly (extra target = omitted, extra spoken = inserted)
-            for k_rem, t_tok in enumerate(t_slice[pair_count:]):
-                _add_omitted(i1 + pair_count + k_rem, t_tok)
-
-            adj_norms_rep = [
-                t_norms[idx]
-                for idx in range(max(0, i1 - 1), min(len(t_norms), i2 + 1))
-            ]
-            for k_rem, s_tok in enumerate(s_slice[pair_count:]):
-                _add_extra_spoken(s_tok, s_norms[j1 + pair_count + k_rem], adj_norms_rep)
         elif tag == "insert":
             adj_norms_ins = [
                 t_norms[idx]

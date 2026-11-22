@@ -762,3 +762,67 @@ def test_mode_adaptive_weights():
         1,
     )
     assert res_sim["overallScore"] != res_lr["overallScore"]
+
+
+def test_long_transcript_alignment_no_autojunk_desync():
+    """Long (>=260 token) transcripts with frequent particles must not desync via difflib autojunk."""
+    clauses = [
+        "私は朝の公園を歩いて友人と話して今日の予定を確認します。",
+        "彼は図書館の本を読んでノートを書いて先生と議論を続けます。",
+        "私たちは駅の近くの店で昼食を食べて午後の会議に向かいます。",
+        "彼女は音楽の練習をして新しい曲のリズムと発音を覚えます。",
+        "子供たちは庭の木のそばで犬と遊んで楽しい時間を過ごします。",
+    ]
+    # 5 repeats * 5 distinct clauses => >= 260 tokens with frequent の/は/て/と/を (> 1% each)
+    target_sentences = clauses * 5
+    mid = 11  # middle repetition of clause containing "図書館"
+    spoken_sentences = list(target_sentences)
+    # Single 1-word substitution in the middle (図書 -> 博物, keeping 館)
+    spoken_sentences[mid] = spoken_sentences[mid].replace("図書館", "博物館", 1)
+
+    target_text = "".join(target_sentences)
+    spoken_text = "".join(spoken_sentences)
+
+    exact_diff = compute_deterministic_word_diff(target_text, target_text, "ja")
+    assert exact_diff["targetTokenCount"] >= 260
+    assert exact_diff["contentAccuracyEstimate"] == 100.0
+    assert exact_diff["omittedCount"] == 0
+    assert exact_diff["insertedCount"] == 0
+    assert exact_diff["substitutedCount"] == 0
+
+    sub_diff = compute_deterministic_word_diff(target_text, spoken_text, "ja")
+    assert sub_diff["targetTokenCount"] >= 260
+    assert sub_diff["contentAccuracyEstimate"] >= 95.0
+    assert sub_diff["omittedCount"] == 0
+    assert sub_diff["insertedCount"] == 0
+    assert sub_diff["substitutedCount"] == 1
+
+    sub_items = [
+        item for item in sub_diff["baselineWordDiff"] if item["status"] in ("substituted", "stt_uncertain")
+    ]
+    assert len(sub_items) == 1
+    assert sub_items[0]["word"] == "博物"
+    assert sub_items[0]["expectedWord"] == "図書"
+    assert any(
+        item["status"] == "substituted" and item.get("expectedWord") == "図書"
+        for item in sub_diff["wordAnalysis"]
+    )
+
+    # Also verify unequal replace-span alignment pairs the close phonetic match & populates expectedWord
+    unequal_diff = compute_deterministic_word_diff(
+        "私は学校に行きます。",
+        "私はえーとがっこに行きます。",
+        "ja",
+    )
+    uncertain_items = [
+        item for item in unequal_diff["baselineWordDiff"] if item["status"] == "stt_uncertain"
+    ]
+    assert len(uncertain_items) == 1
+    assert uncertain_items[0]["word"] == "がっこ"
+    assert uncertain_items[0]["expectedWord"] == "学校"
+    assert any(
+        item["status"] == "uncertain" and item.get("expectedWord") == "学校"
+        for item in unequal_diff["wordAnalysis"]
+    )
+    assert unequal_diff["insertedCount"] == 1
+    assert unequal_diff["omittedCount"] == 0

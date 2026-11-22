@@ -19,6 +19,7 @@ declare global {
 
 export interface YouTubePlayerHandle {
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
+  playRange: (startSec: number, endSec: number) => void;
   play: () => void;
   pause: () => void;
   getCurrentTime: () => number;
@@ -126,9 +127,20 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
   const loopSegmentRef = useRef(loopSegment);
   loopSegmentRef.current = loopSegment;
 
+  const seekGuardRef = useRef<{
+    targetStart: number;
+    targetEnd: number;
+    armedAtMs: number;
+    hasReachedRange: boolean;
+    retriedSeek: boolean;
+  } | null>(null);
+
   const autoPauseRef = useRef<number | null>(autoPauseAtSec);
   useEffect(() => {
     autoPauseRef.current = autoPauseAtSec;
+    if (autoPauseAtSec === null) {
+      seekGuardRef.current = null;
+    }
   }, [autoPauseAtSec]);
 
   const onTimeUpdateRef = useRef(onTimeUpdate);
@@ -190,10 +202,27 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                     onTimeUpdateRef.current(seconds);
                   }
                 },
+                playRange: (startSec: number, endSec: number) => {
+                  autoPauseRef.current = endSec;
+                  seekGuardRef.current = {
+                    targetStart: startSec,
+                    targetEnd: endSec,
+                    armedAtMs: Date.now(),
+                    hasReachedRange: false,
+                    retriedSeek: false,
+                  };
+                  if (ytPlayerRef.current?.seekTo) {
+                    ytPlayerRef.current.seekTo(startSec, true);
+                    lastReportedTimeRef.current = startSec;
+                    onTimeUpdateRef.current(startSec);
+                  }
+                  ytPlayerRef.current?.playVideo?.();
+                },
                 play: () => {
                   ytPlayerRef.current?.playVideo?.();
                 },
                 pause: () => {
+                  seekGuardRef.current = null;
                   ytPlayerRef.current?.pauseVideo?.();
                 },
                 getCurrentTime: () => {
@@ -250,6 +279,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
 
     return () => {
       isMounted = false;
+      seekGuardRef.current = null;
       playerRefOut.current = null;
       if (ytPlayerRef.current && typeof ytPlayerRef.current.destroy === 'function') {
         try {
@@ -271,6 +301,29 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
       if (state === window.YT?.PlayerState?.PLAYING) {
         const t = player.getCurrentTime();
         if (typeof t === 'number' && !Number.isNaN(t)) {
+          const guard = seekGuardRef.current;
+          if (guard && !guard.hasReachedRange) {
+            if (
+              t < guard.targetStart - 1.2 &&
+              guard.targetStart > 1.0 &&
+              !guard.retriedSeek
+            ) {
+              guard.retriedSeek = true;
+              player.seekTo(guard.targetStart, true);
+              return;
+            }
+            const clipDuration = guard.targetEnd - guard.targetStart;
+            const inRange =
+              t >= guard.targetStart - 1.5 && t <= guard.targetEnd - 0.12;
+            const shortClipTimedOut =
+              clipDuration < 0.5 && Date.now() - guard.armedAtMs > 1800;
+            if (inRange || shortClipTimedOut) {
+              guard.hasReachedRange = true;
+            } else {
+              return;
+            }
+          }
+
           if (Math.abs(t - lastReportedTimeRef.current) >= 0.16) {
             lastReportedTimeRef.current = t;
             onTimeUpdateRef.current(t);
@@ -281,6 +334,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
             t >= autoPauseRef.current - 0.08
           ) {
             autoPauseRef.current = null;
+            seekGuardRef.current = null;
             player.pauseVideo();
             onPlayStateChangeRef.current(false);
             if (onAutoPauseReachedRef.current) {
@@ -307,6 +361,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
   const handleTogglePlay = () => {
     const player = ytPlayerRef.current;
     if (!player || !isReady) return;
+    seekGuardRef.current = null;
     if (isPlaying) {
       player.pauseVideo();
     } else {

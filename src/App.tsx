@@ -425,6 +425,10 @@ export default function App() {
       setLoopSegment(null);
       if (currentVideo && currentVideo.segments.length > 0) {
         setSelectedSegmentIds(currentVideo.segments.map((s) => s.id));
+        setActiveSegmentIndex(0);
+        setCurrentTime(0);
+        playerHandleRef.current?.pause();
+        playerHandleRef.current?.seekTo(0, true);
       }
     } else if (currentVideo && currentVideo.segments.length > 0) {
       const currentSeg =
@@ -750,6 +754,12 @@ export default function App() {
       setSelectedSegmentIds(currentSeg ? [currentSeg.id] : []);
     } else {
       setSelectedSegmentIds(currentVideo.segments.map((s) => s.id));
+      if (shadowingMode === 'simultaneous') {
+        setActiveSegmentIndex(0);
+        setCurrentTime(0);
+        playerHandleRef.current?.pause();
+        playerHandleRef.current?.seekTo(0, true);
+      }
     }
   };
 
@@ -757,9 +767,14 @@ export default function App() {
     setActiveSegmentIndex(segment.index);
     setSelectedSegmentIds([segment.id]);
     setShadowingMode('listen_repeat');
+    setLoopSegment(null);
     setAutoPauseAtSec(segment.endTime);
-    playerHandleRef.current?.seekTo(segment.startTime, true);
-    playerHandleRef.current?.play();
+    if (playerHandleRef.current?.playRange) {
+      playerHandleRef.current.playRange(segment.startTime, segment.endTime);
+    } else {
+      playerHandleRef.current?.seekTo(segment.startTime, true);
+      playerHandleRef.current?.play();
+    }
   };
 
   // Dictionary Lookup with C05 request identity + AbortController & C11 degraded check
@@ -1492,9 +1507,17 @@ export default function App() {
                         setActiveSegmentIndex(firstSeg.index);
                         setSelectedSegmentIds(matchedSegs.map((s) => s.id));
                         setShadowingMode('listen_repeat');
+                        setLoopSegment(null);
                         setAutoPauseAtSec(lastSeg.endTime);
-                        playerHandleRef.current?.seekTo(firstSeg.startTime, true);
-                        playerHandleRef.current?.play();
+                        if (playerHandleRef.current?.playRange) {
+                          playerHandleRef.current.playRange(
+                            firstSeg.startTime,
+                            lastSeg.endTime
+                          );
+                        } else {
+                          playerHandleRef.current?.seekTo(firstSeg.startTime, true);
+                          playerHandleRef.current?.play();
+                        }
                       } else {
                         handleStartShadowingSegment(firstSeg);
                       }

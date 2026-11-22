@@ -3,14 +3,13 @@ import {
   Activity,
   AlertTriangle,
   Award,
-  CheckCircle2,
-  HelpCircle,
+  ChevronDown,
+  ChevronUp,
   Info,
   Loader2,
   Play,
   RotateCcw,
   Volume2,
-  XCircle,
 } from 'lucide-react';
 import { ShadowingAssessmentReport } from '../types';
 
@@ -27,6 +26,7 @@ export const PerformanceReport: React.FC<PerformanceReportProps> = ({
 }) => {
   const [playingWord, setPlayingWord] = useState<string | null>(null);
   const [showMethodology, setShowMethodology] = useState(false);
+  const [showOriginalTarget, setShowOriginalTarget] = useState(false);
 
   const handlePlayWordTts = async (word: string) => {
     if (playingWord) return;
@@ -178,6 +178,42 @@ export const PerformanceReport: React.FC<PerformanceReportProps> = ({
           : 'Evaluates speaker-normalized Semitone (ST) intonation spread, energy dynamics, and phrasing.',
     },
   ];
+
+  const formatRetryChunk = (): string | null => {
+    const raw = (report.recommendedRetryText || '').trim();
+    if (!raw) return null;
+    const isJa = report.language === 'ja';
+    const maxLen = isJa ? 36 : 80;
+    if (raw.length <= maxLen) return raw;
+
+    const topWord = report.pronunciationFeedback?.[0]?.targetWord?.trim();
+    if (topWord) {
+      if (isJa) {
+        const idx = raw.indexOf(topWord);
+        if (idx >= 0) {
+          const start = Math.max(0, idx - 3);
+          const end = Math.min(raw.length, idx + topWord.length + 3);
+          return raw.slice(start, end).trim();
+        }
+        return topWord;
+      }
+      const words = raw.split(/\s+/);
+      const pos = words.findIndex((w) => w.toLowerCase().includes(topWord.toLowerCase()));
+      if (pos >= 0) {
+        return words.slice(Math.max(0, pos - 1), Math.min(words.length, pos + 2)).join(' ');
+      }
+      return topWord;
+    }
+
+    if (isJa) {
+      return `${raw.slice(0, 24).trim()}…`;
+    }
+    const words = raw.split(/\s+/);
+    return `${words.slice(0, 6).join(' ').slice(0, maxLen).trim()}…`;
+  };
+
+  const retryChunk = formatRetryChunk();
+  const topDrillWord = report.pronunciationFeedback?.[0]?.targetWord?.trim();
 
   // Normalize pitchContour bars (max 48 bars for clean rendering)
   const contourValues = (report.pitchContour || []).filter(
@@ -407,133 +443,232 @@ export const PerformanceReport: React.FC<PerformanceReportProps> = ({
         )}
       </div>
 
-      {/* Section B: Transcript Comparison & Error Attribution */}
+      {/* Section B: Transcript Comparison */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold text-slate-900">
-            Transcript Comparison &amp; Error Attribution
-          </h3>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h3 className="text-xs font-semibold text-slate-900">
+              Transcript Comparison
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowOriginalTarget((prev) => !prev)}
+              aria-expanded={showOriginalTarget}
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-200/80 rounded-md transition-colors cursor-pointer"
+            >
+              <span>{showOriginalTarget ? 'Hide Original Target' : 'View Original Target'}</span>
+              {showOriginalTarget ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
             <span className="inline-flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="text-slate-900 font-medium">text</span>
               <span>Matched</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <XCircle className="w-3.5 h-3.5 text-red-600" />
-              <span>Omitted ({report.metrics.omittedCount})</span>
+              <span className="underline decoration-amber-500 decoration-wavy underline-offset-2 text-amber-950 font-medium">
+                spoken
+              </span>
+              <span className="text-emerald-600 font-semibold">↑correct</span>
+              <span>Substituted ({report.metrics.substitutedCount}) · click</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-              <span>Substituted ({report.metrics.substitutedCount})</span>
+              <span className="text-red-600 font-semibold">⌄</span>
+              <span className="text-red-600 font-semibold">↑word</span>
+              <span>Omitted ({report.metrics.omittedCount}) · click</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <HelpCircle className="w-3.5 h-3.5 text-slate-500" />
+              <span className="text-slate-400 line-through decoration-slate-500/70">extra</span>
+              <span>Added</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="text-indigo-400 italic">uh-</span>
+              <span>Self-repair{repairCount > 0 ? ` (${repairCount})` : ''}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="underline decoration-slate-400 decoration-dotted underline-offset-2">
+                word
+              </span>
               <span>STT Note ({report.metrics.uncertainSttCount})</span>
             </span>
-            {repairCount > 0 && (
-              <span className="inline-flex items-center gap-1">
-                <RotateCcw className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Self-repair ({repairCount})</span>
-              </span>
-            )}
           </div>
         </div>
 
-        <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-          <div className="space-y-1 text-xs">
-            <div className="text-slate-500">
-              <span className="font-semibold text-slate-700">Target: </span>
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+          {showOriginalTarget && (
+            <div className="p-2.5 bg-white border border-slate-200/80 rounded-md text-xs text-slate-700 leading-relaxed">
+              <span className="font-semibold text-slate-900">Original Target: </span>
               <span>{report.targetText}</span>
             </div>
-            <div className="text-slate-700">
-              <span className="font-semibold text-slate-900">Recognized: </span>
-              <span>"{report.recognizedTranscript || 'No speech transcript captured'}"</span>
-            </div>
-          </div>
+          )}
 
-          <div className="flex flex-wrap items-center gap-2 text-sm leading-relaxed">
-            {report.wordDiff.map((tok, idx) => {
-              if (tok.status === 'correct') {
+          <div className="max-h-[420px] overflow-y-auto text-[15px] leading-[2.8] text-slate-900 break-words">
+            {report.wordDiff.length === 0 ? (
+              <span className="text-xs text-slate-500">
+                {report.recognizedTranscript || 'No spoken words captured for comparison.'}
+              </span>
+            ) : (
+              report.wordDiff.map((tok, idx) => {
+                const spacer = idx > 0 && report.language !== 'ja' ? ' ' : '';
+
+                if (tok.status === 'correct') {
+                  return (
+                    <React.Fragment key={idx}>
+                      {spacer}
+                      <span>{tok.word}</span>
+                    </React.Fragment>
+                  );
+                }
+
+                if (tok.status === 'substituted') {
+                  const hasExpected = Boolean(
+                    tok.expectedWord && tok.expectedWord !== tok.word
+                  );
+                  return (
+                    <React.Fragment key={idx}>
+                      {spacer}
+                      <button
+                        type="button"
+                        onClick={() => handlePlayWordTts(tok.expectedWord || tok.word)}
+                        title={
+                          tok.explanation ||
+                          `Expected "${tok.expectedWord || tok.word}" — click to hear pronunciation`
+                        }
+                        aria-label={`Substituted word ${tok.word}${
+                          hasExpected ? `, expected ${tok.expectedWord}` : ''
+                        }. Click to hear pronunciation.`}
+                        className="inline bg-transparent border-0 p-0 m-0 text-inherit align-baseline cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded-sm"
+                      >
+                        <ruby className="bg-amber-50 group-hover:bg-amber-100 rounded-sm px-0.5 transition-colors">
+                          <span className="text-amber-950 underline decoration-amber-500 decoration-wavy underline-offset-4">
+                            {tok.word}
+                          </span>
+                          {hasExpected && (
+                            <>
+                              <rp>(</rp>
+                              <rt className="text-[11px] font-semibold text-emerald-600 leading-none select-none">
+                                {tok.expectedWord}
+                              </rt>
+                              <rp>)</rp>
+                            </>
+                          )}
+                        </ruby>
+                      </button>
+                    </React.Fragment>
+                  );
+                }
+
+                if (tok.status === 'omitted') {
+                  return (
+                    <React.Fragment key={idx}>
+                      {spacer}
+                      <button
+                        type="button"
+                        onClick={() => handlePlayWordTts(tok.word)}
+                        title={
+                          tok.explanation ||
+                          `Omitted "${tok.word}" — click to hear pronunciation`
+                        }
+                        aria-label={`Omitted word: ${tok.word}. Click to hear pronunciation.`}
+                        className="inline bg-transparent border-0 p-0 m-0 text-inherit align-baseline cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded-sm"
+                      >
+                        <ruby className="px-0.5 rounded-sm group-hover:bg-red-50 transition-colors">
+                          <span
+                            className="text-red-600 font-semibold text-xs leading-none"
+                            aria-hidden="true"
+                          >
+                            ⌄
+                          </span>
+                          <rp>(</rp>
+                          <rt className="text-[11px] font-semibold text-red-600 leading-none select-none">
+                            {tok.word}
+                          </rt>
+                          <rp>)</rp>
+                        </ruby>
+                      </button>
+                    </React.Fragment>
+                  );
+                }
+
+                if (tok.status === 'inserted') {
+                  return (
+                    <React.Fragment key={idx}>
+                      {spacer}
+                      <span
+                        className="text-slate-400 line-through decoration-slate-500/70"
+                        title={tok.explanation || 'Extra word spoken'}
+                      >
+                        {tok.word}
+                      </span>
+                    </React.Fragment>
+                  );
+                }
+
+                if (tok.status === 'self_repair') {
+                  return (
+                    <React.Fragment key={idx}>
+                      {spacer}
+                      <span
+                        className="text-indigo-400/90 italic"
+                        title={
+                          tok.explanation ||
+                          'Self-correction (no accuracy penalty)'
+                        }
+                      >
+                        {tok.word}
+                      </span>
+                    </React.Fragment>
+                  );
+                }
+
+                if (tok.status === 'stt_uncertain') {
+                  const hasHint = Boolean(
+                    tok.expectedWord && tok.expectedWord !== tok.word
+                  );
+                  return (
+                    <React.Fragment key={idx}>
+                      {spacer}
+                      {hasHint ? (
+                        <ruby
+                          title={tok.explanation || 'Possible STT artifact'}
+                          className="align-baseline"
+                        >
+                          <span className="text-slate-700 underline decoration-slate-400 decoration-dotted underline-offset-4">
+                            {tok.word}
+                          </span>
+                          <rp>(</rp>
+                          <rt className="text-[10px] font-medium text-slate-500 leading-none select-none">
+                            {tok.expectedWord}
+                          </rt>
+                          <rp>)</rp>
+                        </ruby>
+                      ) : (
+                        <span
+                          title={tok.explanation || 'Possible STT artifact'}
+                          className="text-slate-700 underline decoration-slate-400 decoration-dotted underline-offset-4"
+                        >
+                          {tok.word}
+                        </span>
+                      )}
+                    </React.Fragment>
+                  );
+                }
+
                 return (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-md font-medium"
-                  >
-                    <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
-                    <span>{tok.word}</span>
-                  </span>
-                );
-              }
-              if (tok.status === 'omitted') {
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handlePlayWordTts(tok.word)}
-                    title={tok.explanation || 'Omitted word — click to hear reference pronunciation'}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 border border-red-200 text-red-900 rounded-md font-medium cursor-pointer hover:bg-red-100"
-                  >
-                    <XCircle className="w-3 h-3 text-red-600 shrink-0" />
-                    <span className="line-through">{tok.word}</span>
-                    <span className="text-[11px] text-red-700">(Omitted)</span>
-                  </button>
-                );
-              }
-              if (tok.status === 'substituted') {
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handlePlayWordTts(tok.expectedWord || tok.word)}
-                    title={tok.explanation || 'Click to hear reference pronunciation'}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 border border-amber-200 text-amber-950 rounded-md font-medium cursor-pointer hover:bg-amber-100"
-                  >
-                    <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
-                    <span>
+                  <React.Fragment key={idx}>
+                    {spacer}
+                    <span className="text-slate-400 line-through decoration-slate-500/70">
                       {tok.word}
-                      {tok.expectedWord && tok.expectedWord !== tok.word
-                        ? ` → ${tok.expectedWord}`
-                        : ''}
                     </span>
-                  </button>
+                  </React.Fragment>
                 );
-              }
-              if (tok.status === 'stt_uncertain') {
-                return (
-                  <span
-                    key={idx}
-                    title={tok.explanation || 'Possible STT artifact'}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-dashed border-slate-300 text-slate-700 rounded-md"
-                  >
-                    <HelpCircle className="w-3 h-3 text-slate-500 shrink-0" />
-                    <span>{tok.word}</span>
-                  </span>
-                );
-              }
-              if (tok.status === 'self_repair') {
-                return (
-                  <span
-                    key={idx}
-                    title={
-                      tok.explanation ||
-                      'Immediate self-repair (counted in Repair Fluency, not penalized as a content error)'
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-md text-xs font-medium"
-                  >
-                    <RotateCcw className="w-3 h-3 text-indigo-600 shrink-0" />
-                    <span>{tok.word} (Self-repair)</span>
-                  </span>
-                );
-              }
-              return (
-                <span
-                  key={idx}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-200 text-slate-800 rounded-md text-xs"
-                >
-                  +{tok.word} (Added)
-                </span>
-              );
-            })}
+              })
+            )}
           </div>
 
           {replayAudioSrc ? (
@@ -620,8 +755,8 @@ export const PerformanceReport: React.FC<PerformanceReportProps> = ({
 
       {/* 1-1-1 Phrase-Build Guided Retry Drill */}
       {report.overallScore > 0 &&
-        (report.pronunciationFeedback?.length > 0 || report.recommendedRetryText) && (
-          <div className="p-3.5 bg-sky-50/70 border border-sky-200/80 rounded-lg space-y-1.5 text-xs text-sky-950">
+        (report.pronunciationFeedback?.length > 0 || retryChunk) && (
+          <div className="p-3.5 bg-sky-50/70 border border-sky-200/80 rounded-lg space-y-2 text-xs text-sky-950">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold">
                 1-1-1 Phrase-Build Retry Drill (Recommended)
@@ -637,17 +772,34 @@ export const PerformanceReport: React.FC<PerformanceReportProps> = ({
                 </button>
               )}
             </div>
-            <p className="text-sky-900 leading-relaxed">
-              <strong>(1)</strong> Say the target word <strong>1×</strong> after <em>Hear Model</em> →{' '}
-              <strong>(2)</strong> Say the 2–3 word chunk <strong>1×</strong>
-              {report.recommendedRetryText ? (
-                <>
-                  {' '}
-                  (<span className="font-semibold">"{report.recommendedRetryText}"</span>)
-                </>
-              ) : null}{' '}
-              → <strong>(3)</strong> Re-shadow the full sentence <strong>1×</strong> smoothly.
+            <p className="text-sky-900/90 leading-relaxed">
+              <strong>Why this helps:</strong> Shadowing a long passage at full speed often repeats the same articulation slip. This 3-step micro-drill isolates your top missed word, connects it to its neighboring sounds (coarticulation), and then locks it back into natural sentence rhythm.
             </p>
+            <ol className="list-decimal list-inside space-y-1 text-sky-900 leading-relaxed">
+              <li>
+                <strong>Isolated word (1×):</strong> Click <em>Hear Model</em> and say the target word
+                {topDrillWord ? (
+                  <>
+                    {' '}
+                    (<span className="font-semibold">"{topDrillWord}"</span>)
+                  </>
+                ) : null}{' '}
+                clearly on its own.
+              </li>
+              <li>
+                <strong>Local phrase chunk (1×):</strong> Say the short surrounding phrase
+                {retryChunk ? (
+                  <>
+                    {' '}
+                    (<span className="font-semibold">"{retryChunk}"</span>)
+                  </>
+                ) : null}{' '}
+                to practice smooth transitions into and out of the word.
+              </li>
+              <li>
+                <strong>Full sentence (1×):</strong> Click <em>Hear in Video Clip</em> and re-shadow the complete sentence smoothly at natural pace.
+              </li>
+            </ol>
           </div>
         )}
 

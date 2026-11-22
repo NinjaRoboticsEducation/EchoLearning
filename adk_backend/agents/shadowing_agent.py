@@ -134,6 +134,35 @@ def _select_priority_errors(det_report: dict[str, Any], limit: int = 3) -> list[
     ][:limit]
 
 
+def _build_recommended_retry_chunk(
+    target_text: str,
+    language: str,
+    priority_errors: list[dict[str, Any]],
+) -> str:
+    """Returns a compact 2-3 word local phrase chunk around the top priority error word."""
+    if priority_errors:
+        top = priority_errors[0]
+        top_word = str(top.get("expectedWord") or top.get("word") or "").strip()
+        if top_word:
+            chunk = _build_phrase_chunk(target_text, top_word, language, top.get("index"))
+            if chunk:
+                max_len = 32 if language == "ja" else 72
+                return chunk[:max_len].strip()
+    cleaned = (target_text or "").strip()
+    if not cleaned:
+        return ""
+    if language == "ja":
+        for sep in ("。", "！", "？", "、", "\n"):
+            idx = cleaned.find(sep)
+            if 0 < idx <= 24:
+                return cleaned[: idx + 1].strip()
+        return (cleaned[:24].strip() + "…") if len(cleaned) > 24 else cleaned
+    words = cleaned.split()
+    if len(words) <= 6 and len(cleaned) <= 72:
+        return cleaned
+    return " ".join(words[:6])[:72].rstrip() + "…"
+
+
 def _build_deterministic_coaching(det_report: dict[str, Any], language: str) -> dict[str, Any]:
     """Builds deterministic qualitative coaching when LLM is unavailable or partial."""
     overall = det_report["overallScore"]
@@ -224,6 +253,8 @@ def _build_deterministic_coaching(det_report: dict[str, Any], language: str) -> 
         f"Speech rate was {rate_val:.1f} {unit} (target {target_rate:.1f} {unit})."
     )
 
+    recommended_chunk = _build_recommended_retry_chunk(target_text, language, priority_errors)
+
     return {
         "scoreExplanation": explanation,
         "feedback": explanation,
@@ -231,7 +262,7 @@ def _build_deterministic_coaching(det_report: dict[str, Any], language: str) -> 
         "intonationTips": intonation_tips,
         "improvementSuggestions": improvements,
         "actionableImprovements": improvements,
-        "recommendedRetryText": target_text,
+        "recommendedRetryText": recommended_chunk,
     }
 
 
@@ -367,7 +398,10 @@ async def generate_coaching_and_merge(
         elif coaching.get("improvementSuggestions"):
             merged["actionableImprovements"] = coaching["improvementSuggestions"]
         if coaching.get("recommendedRetryText"):
-            merged["recommendedRetryText"] = coaching["recommendedRetryText"]
+            llm_retry = str(coaching["recommendedRetryText"]).strip()
+            max_retry_len = 48 if language == "ja" else 90
+            if llm_retry and len(llm_retry) <= max_retry_len:
+                merged["recommendedRetryText"] = llm_retry
         merged["coachingSource"] = "adk_agent"
         return merged
     except Exception as exc:
