@@ -1,6 +1,6 @@
 <a id="english"></a><a id="en"></a>
 # 🎧 EchoLearning — Your Private AI Language Coach
-> **Master spoken English & Japanese with real YouTube videos — 100% offline, 100% free, 100% private.**
+> **Master spoken English & Japanese with real YouTube videos — private Local AI by default, with optional Google Gemini Cloud Models.**
 
 [![Google ADK 2.x](https://img.shields.io/badge/Google_ADK-2.x_Architecture-4285F4?style=flat-square&logo=google)](https://github.com/google/adk-python)
 [![Local Inference](https://img.shields.io/badge/Inference-100%25_Offline_Local-00C853?style=flat-square&logo=apple)](https://github.com/ggml-org/llama.cpp)
@@ -257,14 +257,17 @@ Click on any saved lesson to enter the Practice Studio. Choose your mode:
 
 | Mode | How It Works | Best For |
 |:---|:---|:---|
-| **🎯 Listen-and-Repeat** | Select one or more continuous sentences with checkboxes. Video synchronizes reliably via seek-guard to play through your selection and auto-pause, so you can repeat the full passage | Beginners & intermediate learners, precise pronunciation and recall |
-| **🌊 Simultaneous Shadowing** | Put on headphones. The video plays continuously and you speak along in real time (up to 60 minutes). When the video ends, the microphone stays active until you click **Finish Recording** | Intermediate/advanced learners, natural speaking speed and rhythm |
+| **🎯 Listen-and-Repeat** | Select one sentence or a continuous range (click, or **Shift+Click** to span multiple sentences with zero gaps). Reliable seek-guard playback plays your selection and auto-pauses so you can repeat the full passage | Beginners & intermediate learners, precise pronunciation and recall |
+| **🌊 Simultaneous Shadowing** | Put on headphones. The video plays continuously and you speak along in real time (supports 10–60+ minute long-form sessions with adaptive compressed audio upload). When the video ends, the microphone stays active until you click **Finish Recording** | Intermediate/advanced learners, natural speaking speed and rhythm |
 
-### 3. Practice and Get Feedback
+### 3. Practice and Get Instant Two-Phase Feedback
 
-1. **Speak** — The AI shows your recognized speech in real time. In Simultaneous mode, natural pause-aligned chunks stream live while you speak.
-2. **Click "Finish Recording"** — EchoLearning drains and transcribes your complete speech reliably without arbitrary timeouts. During finalization, an adaptive drain counter shows live progress (`Transcribing remaining audio (N chunk(s) left)...`) until every sentence is captured.
-3. **Click "Analyze Shadowing Result"** — Get your comprehensive performance score and AI coaching.
+1. **Speak** — The AI shows your recognized speech in real time. In Simultaneous mode, Local AI streams pause-aligned chunks to Whisper, while Gemini Cloud streams live over WebSocket with automatic session rollover for long takes.
+2. **Click "Finish Recording"** — EchoLearning drains and transcribes your complete speech reliably. For long 10–60+ minute takes, audio is automatically compressed so uploads stay fast and reliable.
+3. **Click "Analyze Shadowing Result"** — EchoLearning uses **Hybrid Two-Phase Coaching**:
+   - **Phase 1 (Instant, < 1s):** Your recording is saved safely first, and you immediately see your objective scores, pitch contour, and `<ruby>` transcript comparison.
+   - **Phase 2 (Background AI Coach):** Personalized phoneme/mora notes and practice drills load in the background without blocking you. In **Gemini Cloud** mode, recordings up to 5 minutes (`<= 300s`) receive native-audio coaching (`gemini-4-hydrogen`), while longer takes (`> 300s`) or fallbacks use fast telemetry coaching (`gemini-3.1-flash-lite`). In **Local AI** mode, Qwen3.5 provides the same structured coaching offline.
+   - **Retry & Regenerate in Language:** If coaching is interrupted, click **Retry AI Coaching**. Switched your UI language? Click **Regenerate in [Language]** to re-generate the report in English, 日本語, 繁體中文, or 简体中文 without re-recording!
 
 ### 4. Read Your Score
 
@@ -314,13 +317,12 @@ Instead of a crowded badge wall, EchoLearning displays a flowing **Transcript Co
 
 ## Key Features at a Glance
 
-### 📖 Contextual Dictionary
+### 📖 4-Locale Contextual Dictionary & UI (`en`, `ja`, `zh-Hant`, `zh-Hans`)
 Click any word in the transcript to see:
-- What it means **in this specific sentence**
-- Pronunciation guide (IPA for English, Furigana for Japanese)
-- Pitch accent patterns (for Japanese)
-- Audio pronunciation (plays instantly offline)
-- Option to save to your Vocabulary list
+- What it means **in this specific sentence**, explained in your chosen UI language (English, 日本語, 繁體中文, or 简体中文)
+- Pronunciation guide (IPA for English, Furigana for Japanese) & pitch accent patterns
+- Audio pronunciation (macOS `say` in Local mode, or Gemini TTS in Cloud mode — cached locally for instant replay)
+- Option to save to your Vocabulary list; switching UI language while a dictionary popup is open automatically refreshes the explanation in the new language
 
 ### ✏️ Editable Transcripts
 YouTube subtitles aren't always perfect. Click the edit button on any sentence to fix typos or errors. For Japanese text, Furigana readings update automatically.
@@ -328,8 +330,33 @@ YouTube subtitles aren't always perfect. Click the edit button on any sentence t
 ### 💾 Save & Practice Later
 Every lesson is saved to your Mac. You can generate lessons when you find interesting videos and come back to practice days or weeks later — no internet needed.
 
-### 🔄 Switch AI Models Anytime
-On the Home page, use the **Model Selection** dropdown to switch between installed AI models instantly — no restart needed.
+### 🔄 Dual-Mode AI: Local AI Models (Default) & Gemini Cloud Models
+Start EchoLearning as usual with `./scripts/start_all.sh`. Both local AI engines (**Qwen3.5** + **whisper.cpp** + macOS `say`) start automatically so **Local AI Models** is ready out of the box with zero API keys or internet required.
+
+Want cloud-scale speed, direct YouTube audio understanding, or native-audio coaching? Use the **Model Selection** dropdown right on the **Practice Studio** (or Home) page to switch to **Gemini Cloud Models** anytime:
+
+```mermaid
+flowchart LR
+    Start["🚀 ./scripts/start_all.sh"] --> Default["🏠 Local AI Models (Default)\nQwen3.5 + whisper.cpp + macOS say"]
+    Default -->|"Practice Studio:\nModel Selection"| Switch{"Switch to\nGemini Cloud?"}
+    Switch -->|"Saved Key Exists"| Reuse["🔑 One-Click: Use Saved API Key\n(AIza••••xxxx)"]
+    Switch -->|"First Time / New Key"| Enter["🔐 Enter Gemini API Key\n(Localhost-Only Guard, 0600 file)"]
+    Reuse --> Cloud["☁️ Gemini Cloud Models Active"]
+    Enter --> Cloud
+    Cloud -->|"Instant Switch Back"| Default
+```
+
+| Feature | Local AI Models (Default) | Gemini Cloud Models (Optional) |
+| :--- | :--- | :--- |
+| **Privacy & Cost** | 100% offline on your Mac, completely free | Uses your own Google Gemini API key |
+| **YouTube Lessons** | `yt-dlp` captions/audio + Whisper + `fugashi` | `gemini-4-hydrogen` (with `medium`/`high` thinking depth) |
+| **Live Speech Recognition** | `whisper-server` (pause-aligned chunks) | `gemini-3.5-transcribe-live` (WebSocket, 8× auto-rollover) |
+| **Shadowing Coaching** | Local Qwen3.5 via Google ADK 2.x | `<= 5 min`: `gemini-4-hydrogen` native audio · `> 5 min`: `gemini-3.1-flash-lite` telemetry |
+| **Dictionary & Voice** | Local Qwen3.5 + macOS `say` (`Kyoko` / `Samantha`) | `gemini-3.1-flash-lite` + `gemini-3.8-flash-lite-tts` (`Aoede` / `Kore`) |
+
+> [!NOTE]
+> **Localhost-Only API Key Security:**
+> Your Gemini API key is saved only on your Mac in `data/.gemini_api_key` (permissions `0600`, excluded from git and database backups) and masked in the UI (`AIza••••xxxx`). Adding, replacing, or clearing the key is strictly restricted to `localhost` — remote devices connected over Tailscale can never view or modify your API key.
 
 ---
 
@@ -623,7 +650,7 @@ flowchart TD
     subgraph S3 ["3. AI Coaching"]
         MIC --> WHISPER["⚡ Speech Recognition\n(Whisper)"]
         WHISPER --> ANALYSIS["📊 Acoustic Analysis\n(Pitch, Speed, Rhythm)"]
-        ANALYSIS --> COACH["🤖 AI Coach\n(Qwen3.5 via ADK)"]
+        ANALYSIS --> COACH["🤖 Phase 2 AI Coach\n(Local Qwen3.5 via ADK or Gemini Cloud)"]
         COACH --> REPORT["📋 Your Score &\nImprovement Tips"]
         REPORT --> DB
     end
@@ -643,14 +670,12 @@ flowchart TD
 ## Running Tests (For Developers)
 
 ```bash
-# Python backend tests
-./adk_backend/.venv/bin/pytest tests/ -v
+# Python backend tests & lint
+./adk_backend/.venv/bin/ruff check adk_backend
+./adk_backend/.venv/bin/pytest adk_backend/tests tests -v
 
-# TypeScript linting
-npm run lint
-
-# Build production frontend
-npm run build
+# TypeScript typecheck & build production frontend
+npx tsc --noEmit && npm run build
 
 # Check system health
 curl -s http://127.0.0.1:3000/api/health | jq .
@@ -943,14 +968,17 @@ cd EchoLearning
 
 | モード | 仕組み | こんな練習におすすめ |
 |:---|:---|:---|
-| **🎯 Listen-and-Repeat（聴いてから復唱）** | チェックボックスで1文または複数文を連続選択。シークガード（Seek-Guard）により最初の文から正確に同期再生され、選択範囲の末尾で自動一時停止するため、安心して文段全体を復唱できます | 初級〜中級の方、丁寧な発音や語順の記憶トレーニングに最適 |
-| **🌊 Simultaneous Shadowing（同時シャドーイング）** | ヘッドホンを着用して練習します。動画を止めずに再生し続け、リアルタイムで動画に合わせて発声します（最長60分まで）。動画が終了しても録音は途切れず、手動で**「Finish Recording」**をクリックするまで自由に発話できます | 中級・上級者の方、自然なスピーキング速度とリズム感を身につけたいとき |
+| **🎯 Listen-and-Repeat（聴いてから復唱）** | 1文または連続した複数文（クリック、または **Shift+Click** で隙間なく範囲選択）を指定。シークガード（Seek-Guard）により最初の文から正確に同期再生され、選択範囲の末尾で自動一時停止するため、安心して文段全体を復唱できます | 初級〜中級の方、丁寧な発音や語順の記憶トレーニングに最適 |
+| **🌊 Simultaneous Shadowing（同時シャドーイング）** | ヘッドホンを着用して練習します。動画を止めずに再生し続け、リアルタイムで動画に合わせて発声します（10〜60分以上の長尺セッションも圧縮アップロードで安定動作）。動画が終了しても録音は途切れず、手動で**「Finish Recording」**をクリックするまで自由に発話できます | 中級・上級者の方、自然なスピーキング速度とリズム感を身につけたいとき |
 
-### 3. 声を出して練習し、フィードバックをもらう
+### 3. 声を出して練習し、2段階の即時フィードバックをもらう
 
-1. **話す** — AIがあなたの声をリアルタイムで文字認識して画面に表示します。同時シャドーイングでは自然なポーズに合わせて自動でリアルタイムストリーミング認識されます。
-2. **「Finish Recording」（録音終了）をクリック** — 録音の途切れや25秒での強制打ち切りなく、全発話が確実に処理されます。完了処理中には残りチャンク数（`Transcribing remaining audio (N chunk(s) left)...`）がリアルタイム表示されます。
-3. **「Analyze Shadowing Result」（シャドーイング結果を分析）をクリック** — あなたのスピーキング評価スコアとAIコーチの助言が算出されます。
+1. **話す** — AIがあなたの声をリアルタイムで文字認識します。同時シャドーイングでは、ローカルAIはWhisperへポーズ区切りでストリーミングし、Gemini CloudはWebSocket（自動セッション引き継ぎ対応）でリアルタイム認識します。
+2. **「Finish Recording」（録音終了）をクリック** — すべての発話が確実に処理されます。10〜60分以上の長尺録音では音声を自動圧縮して高速に送信します。
+3. **「Analyze Shadowing Result」（シャドーイング結果を分析）をクリック** — **ハイブリッド2段階コーチング**が実行されます：
+   - **第1段階（1秒未満で即時表示）：** 録音データを安全に保存したうえで、客観スコア・ピッチ曲線・`<ruby>`テキスト比較をすぐに表示します。
+   - **第2段階（バックグラウンドAIコーチ）：** 画面を止めずに、音素/モーラ単位の指摘や練習ドリルをバックグラウンドで生成します。**Gemini Cloud**モードでは、5分以内（`<= 300秒`）の録音はネイティブ音声コーチング（`gemini-4-hydrogen`）、5分超（`> 300秒`）やフォールバック時は高速テレメトリー分析（`gemini-3.1-flash-lite`）へ自動振り分けされます。**ローカルAI**モードではQwen3.5がオフラインで同様の構造化コーチングを行います。
+   - **再試行・言語切り替え再生成：** コーチングが失敗した場合は **Retry AI Coaching** で再試行できます。UI言語を切り替えた場合は **Regenerate in [Language]** をクリックするだけで、録音し直さずに英語・日本語・繁體中文・简体中文でレポートを再生成できます！
 
 ### 4. スコアを確認する
 
@@ -1000,13 +1028,12 @@ EchoLearningは、練習スタイルに応じた**音声科学に基づくモー
 
 ## 主な機能一覧
 
-### 📖 文脈を理解する辞書機能（Contextual Dictionary）
+### 📖 4言語対応の文脈辞書＆UI（`en`, `ja`, `zh-Hant`, `zh-Hans`）
 テキスト内の単語をクリックすると、以下がすぐに確認できます：
-- **その文脈・文章の中での** 正確な意味
-- 発音ガイド（英語はIPA発音記号、日本語はふりがな）
-- 音調・ピッチアクセントのパターン（日本語）
-- 音声での発音再生（オフラインで瞬時に再生）
-- 単語帳（Vocabularyリスト）への保存オプション
+- **その文脈・文章の中での** 正確な意味（選択中のUI言語：英語・日本語・繁體中文・简体中文で解説）
+- 発音ガイド（英語はIPA、日本語はふりがな）とピッチアクセント
+- 音声での発音再生（ローカル時はmacOS `say`、クラウド時はGemini TTS — ローカルキャッシュで即時再生）
+- 単語帳への保存オプション（辞書ポップオーバーを開いたままUI言語を切り替えると、新しい言語で自動再取得されます）
 
 ### ✏️ 字幕テキストの編集（Editable Transcripts）
 YouTubeの字幕は必ずしも完璧ではありません。文章ごとの編集ボタンをクリックすれば、誤字や間違いを手動でサッと修正できます。日本語テキストの場合、修正に合わせてふりがなも自動更新されます。
@@ -1014,8 +1041,22 @@ YouTubeの字幕は必ずしも完璧ではありません。文章ごとの編�
 ### 💾 保存してあとから練習（Save & Practice Later）
 作成したレッスンはすべてお使いのMac内に保存されます。気になる動画を見つけたときにレッスンだけ作っておき、数日後や数週間後にネットのない場所でじっくり練習することも可能です。
 
-### 🔄 AIモデルをいつでも切り替え（Switch AI Models Anytime）
-ホーム画面の **Model Selection（モデル選択）** プルダウンメニューから、インストール済みのAIモデルをいつでも切り替えられます。アプリの再起動は不要です。
+### 🔄 デュアルモードAI：ローカルAI（標準）＆ Gemini Cloud モデルの切り替え
+普段どおり `./scripts/start_all.sh` で起動すると、ローカルAIエンジン（**Qwen3.5** + **whisper.cpp** + macOS `say`）が自動起動し、APIキーやインターネットなしで **Local AI Models** をすぐ利用できます。
+
+さらに高速なクラウド処理やYouTube音声の直接解析・ネイティブ音声コーチングを使いたい場合は、**Practice Studio**（またはホーム画面）の **Model Selection（モデル選択）** ドロップダウンからいつでも **Gemini Cloud Models** へ切り替えられます：
+
+| 機能 | Local AI Models（標準・オフライン） | Gemini Cloud Models（任意・APIキー） |
+| :--- | :--- | :--- |
+| **プライバシーと費用** | Mac内で100%完結、完全無料 | ご自身のGoogle Gemini APIキーを使用 |
+| **YouTube教材生成** | `yt-dlp` 字幕/音声 + Whisper + `fugashi` | `gemini-4-hydrogen`（思考深度 `medium`/`high` 選択可） |
+| **リアルタイム音声認識** | `whisper-server`（ポーズ区切り送信） | `gemini-3.5-transcribe-live`（WebSocket・最大8回自動引き継ぎ） |
+| **シャドーイング指導** | ローカルQwen3.5（Google ADK 2.x） | `<= 5分`: `gemini-4-hydrogen` ネイティブ音声 · `> 5分`: `gemini-3.1-flash-lite` |
+| **文脈辞書＆音声読み上げ** | ローカルQwen3.5 + macOS `say`（`Kyoko` / `Samantha`） | `gemini-3.1-flash-lite` + `gemini-3.8-flash-lite-tts`（`Aoede` / `Kore`） |
+
+> [!NOTE]
+> **APIキーのローカルホスト限定セキュリティ：**
+> Gemini APIキーはMac内の `data/.gemini_api_key`（権限 `0600`、GitおよびDBバックアップから除外）のみに保存され、画面上では `AIza••••xxxx` とマスク表示されます。保存済みキーがあれば次回からワンクリックで「Use Saved API Key」を選べ、キーの登録・変更・削除は `localhost` からのみ許可されます（Tailscale経由のリモート端末からは閲覧・変更できません）。
 
 ---
 
@@ -1310,7 +1351,7 @@ flowchart TD
     subgraph S3 ["3. AIコーチング"]
         MIC --> WHISPER["⚡ 音声認識\n(Whisper)"]
         WHISPER --> ANALYSIS["📊 音響・音声分析\n(音高, スピード, リズム)"]
-        ANALYSIS --> COACH["🤖 AIコーチ\n(Qwen3.5 / ADK連携)"]
+        ANALYSIS --> COACH["🤖 第2段階 AIコーチ\n(ローカル Qwen3.5 / ADK または Gemini Cloud)"]
         COACH --> REPORT["📋 採点スコア &\n改善アドバイス"]
         REPORT --> DB
     end
@@ -1330,14 +1371,12 @@ flowchart TD
 ## テストの実行方法（開発者向け）
 
 ```bash
-# Pythonバックエンドのテスト実行
-./adk_backend/.venv/bin/pytest tests/ -v
+# Pythonバックエンドのテストとリント実行
+./adk_backend/.venv/bin/ruff check adk_backend
+./adk_backend/.venv/bin/pytest adk_backend/tests tests -v
 
-# TypeScriptの構文チェック（リント）
-npm run lint
-
-# プロダクション用フロントエンドのビルド
-npm run build
+# TypeScriptの型チェックとプロダクションビルド
+npx tsc --noEmit && npm run build
 
 # システムの正常稼働確認（ヘルスチェック）
 curl -s http://127.0.0.1:3000/api/health | jq .
@@ -1630,14 +1669,17 @@ cd EchoLearning
 
 | 模式 | 運作方式 | 最適合對象 |
 |:---|:---|:---|
-| **🎯 逐句聆聽跟讀 (Listen-and-Repeat)** | 透過核取方塊連續選擇單句或多句。內建 Seek-Guard 同步機制確保影片由首句精準播放至選取末尾並自動暫停，讓你從容完整複誦整段內容 | 初學者與中階學習者、雕琢精準發音與語音記憶 |
-| **🌊 同步影子跟讀 (Simultaneous Shadowing)** | 請戴上耳機。影片不間斷連續播放，你即時同步跟讀（最長支援 60 分鐘）。影片播完後麥克風仍維持錄音，直到你手動點擊 **「Finish Recording」** | 中高階學習者、訓練口語流利度、即時反應與節奏感 |
+| **🎯 逐句聆聽跟讀 (Listen-and-Repeat)** | 點擊單句或使用 **Shift+Click** 連續選取多句（無間斷連續區間）。內建 Seek-Guard 同步機制確保影片由首句精準播放至選取末尾並自動暫停，讓你從容完整複誦整段內容 | 初學者與中階學習者、雕琢精準發音與語音記憶 |
+| **🌊 同步影子跟讀 (Simultaneous Shadowing)** | 請戴上耳機。影片不間斷連續播放，你即時同步跟讀（支援 10–60+ 分鐘長篇練習，並自動壓縮音訊上傳）。影片播完後麥克風仍維持錄音，直到你手動點擊 **「Finish Recording」** | 中高階學習者、訓練口語流利度、即時反應與節奏感 |
 
-### 3. 開口練習並取得回饋
+### 3. 開口練習並取得兩階段即時回饋
 
-1. **開口說話** — AI 會即時顯示辨識到的語音文字。同步影子跟讀模式會在自然的靜音停頓點分段串流辨識。
-2. **點擊「Finish Recording（結束錄音）」** — 系統提供全佇列自適應轉錄排空，無 25 秒超時截斷問題，並即時顯示剩餘處理進度（`Transcribing remaining audio (N chunk(s) left)...`），完整保留全量發音。
-3. **點擊「Analyze Shadowing Result（分析跟讀成效）」** — 取得結合語音科學的深度評分與 AI 家教專屬建議。
+1. **開口說話** — AI 會即時顯示辨識到的語音文字。同步影子跟讀模式下，本機 AI 會於自然靜音停頓處分段串流至 Whisper，Gemini Cloud 則透過 WebSocket 即時串流並支援長錄音自動接續。
+2. **點擊「Finish Recording（結束錄音）」** — 系統完整保留並轉錄全量發音。針對 10–60+ 分鐘的長篇錄音，會自動改以高效率壓縮音訊上傳。
+3. **點擊「Analyze Shadowing Result（分析跟讀成效）」** — 採用**混合兩階段 AI 教練**：
+   - **第一階段（< 1 秒即時呈現）：** 先安全儲存你的錄音檔，立即顯示客觀維度評分、音高曲線與 `<ruby>` 逐字對照視圖。
+   - **第二階段（背景非同步 AI 指導）：** 於背景生成音素／拍節建議與專屬練習法，完全不阻塞畫面操作。在 **Gemini Cloud** 模式下，5 分鐘內（`<= 300s`）的錄音由 `gemini-4-hydrogen` 進行原生音訊分析，超過 5 分鐘或備援情況則交由 `gemini-3.1-flash-lite` 進行遙測分析；在 **本機 AI** 模式下，則由 Qwen3.5 離線產出同等結構化建議。
+   - **重試與切換語言重新生成：** 若指導中斷，點擊 **Retry AI Coaching** 即可重試；若切換了介面語言，無須重錄，直接點擊 **Regenerate in [Language]** 就能以 English、日本語、繁體中文或简体中文重新生成分析報告！
 
 ### 4. 解讀你的成績單
 
@@ -1687,13 +1729,12 @@ EchoLearning 採用符合語音科學的**模式適應型評分機制 (Mode-Adap
 
 ## 核心功能一覽
 
-### 📖 語境即時字典
+### 📖 四語系語境即時字典與介面（`en`, `ja`, `zh-Hant`, `zh-Hans`）
 點擊逐字稿中的任何單字，即可查看：
-- 該單字**在此特定句子中**的精確語意
-- 發音指引（英語提供 IPA 國際音標，日語提供振假名）
-- 聲調高低音型（針對日語音調核 Pitch Accent）
-- 原生語音示範（離線秒速播放）
-- 一鍵收藏至你的單字庫（Vocabulary）
+- 該單字**在此特定句子中**的精確語意（以你選擇的介面語言：English、日本語、繁體中文或简体中文解說）
+- 發音指引（英語提供 IPA 國際音標，日語提供振假名）與日語音調核（Pitch Accent）
+- 原生語音示範（本機模式使用 macOS `say`，雲端模式使用 Gemini TTS — 皆於本機快取即時播放）
+- 一鍵收藏至你的單字庫（Vocabulary）；開啟字典彈窗時若切換介面語言，系統會自動以新語言重新查詢解釋
 
 ### ✏️ 可自由編輯的逐字稿
 YouTube 自動生成的字幕難免會有錯漏。點擊任何句子旁的編輯按鈕即可輕鬆修正錯字。若是日語句子，振假名讀音會自動即時更新。
@@ -1701,8 +1742,22 @@ YouTube 自動生成的字幕難免會有錯漏。點擊任何句子旁的編輯
 ### 💾 本機永久儲存，隨時複習
 所有生成的課程都會妥善保存在你的 Mac 本機。當你逛到感興趣的影片時可先批量生成課程，日後隔幾天或數週後再回來複習 — 完全不需要連上網路。
 
-### 🔄 隨時切換 AI 模型
-在首頁的 **Model Selection（模型選擇）** 下拉選單中，你可以即時在已安裝的多個 AI 模型之間秒速切換 — 無需重啟任何伺服器。
+### 🔄 雙模式 AI：本機 AI（預設）與 Gemini Cloud 自由切換
+一如往常執行 `./scripts/start_all.sh` 啟動後，系統會自動啟動本機 AI 引擎（**Qwen3.5** + **whisper.cpp** + macOS `say`），無需任何 API 金鑰或網路即可立即使用 **Local AI Models**。
+
+若希望體驗雲端高速運算、YouTube 原生音訊解析與原生音訊教練，隨時可透過 **Practice Studio**（或首頁）的 **Model Selection（模型選擇）** 下拉選單切換至 **Gemini Cloud Models**：
+
+| 功能項目 | Local AI Models（預設離線本機） | Gemini Cloud Models（選用雲端） |
+| :--- | :--- | :--- |
+| **隱私與費用** | 100% 離線運行於本機 Mac，完全免費 | 使用你自己的 Google Gemini API 金鑰 |
+| **YouTube 教材生成** | `yt-dlp` 字幕/音訊 + Whisper + `fugashi` | `gemini-4-hydrogen`（支援 `medium`/`high` 思考深度） |
+| **即時語音辨識** | `whisper-server`（靜音停頓分段串流） | `gemini-3.5-transcribe-live`（WebSocket，最多 8 次自動接續） |
+| **跟讀 AI 教練** | 本機 Qwen3.5（透過 Google ADK 2.x） | `<= 5 分鐘`：`gemini-4-hydrogen` 原生音訊 · `> 5 分鐘`：`gemini-3.1-flash-lite` |
+| **字典與發音示範** | 本機 Qwen3.5 + macOS `say`（`Kyoko` / `Samantha`） | `gemini-3.1-flash-lite` + `gemini-3.8-flash-lite-tts`（`Aoede` / `Kore`） |
+
+> [!NOTE]
+> **本機限定 API 金鑰安全防護：**
+> Gemini API 金鑰僅儲存於 Mac 本機 `data/.gemini_api_key`（權限 `0600`，排除於 Git 與資料庫備份之外），介面僅遮罩顯示 `AIza••••xxxx`。若已儲存金鑰，下次切換時可一鍵點擊 **Use Saved API Key**；所有新增、覆蓋或清除金鑰的操作嚴格限制僅能從 `localhost` 執行，透過 Tailscale 連線的遠端裝置無法檢視或修改金鑰。
 
 ---
 
@@ -1997,7 +2052,7 @@ flowchart TD
     subgraph S3 ["3. AI 智慧教練 (AI Coaching)"]
         MIC --> WHISPER["⚡ 語音辨識\n(Whisper)"]
         WHISPER --> ANALYSIS["📊 聲學分析\n(音高、語速、節奏)"]
-        ANALYSIS --> COACH["🤖 AI 教練\n(透過 ADK 驅動 Qwen3.5)"]
+        ANALYSIS --> COACH["🤖 第二階段 AI 教練\n(本機 ADK Qwen3.5 或 Gemini Cloud)"]
         COACH --> REPORT["📋 你的評分與\n改進建議"]
         REPORT --> DB
     end
@@ -2017,14 +2072,12 @@ flowchart TD
 ## 執行測試（開發者專用）
 
 ```bash
-# Python backend tests
-./adk_backend/.venv/bin/pytest tests/ -v
+# Python backend tests & lint
+./adk_backend/.venv/bin/ruff check adk_backend
+./adk_backend/.venv/bin/pytest adk_backend/tests tests -v
 
-# TypeScript linting
-npm run lint
-
-# Build production frontend
-npm run build
+# TypeScript typecheck & build production frontend
+npx tsc --noEmit && npm run build
 
 # Check system health
 curl -s http://127.0.0.1:3000/api/health | jq .
@@ -2317,14 +2370,17 @@ cd EchoLearning
 
 | 模式 | 运作方式 | 最佳适用场景 |
 |:---|:---|:---|
-| **🎯 逐句听读跟读 (Listen-and-Repeat)** | 通过复选框连续选择单句或多句。内置 Seek-Guard 机制确保视频从第一句准确定位播放至末尾并自动暂停，方便你完整复述所选文段 | 初学者与中阶学习者、追求精细纠音与语篇记忆 |
-| **🌊 流式同步跟读 (Simultaneous Shadowing)** | 请佩戴耳机。视频不间断连续播放，你实时同步开口跟读（单次最长支持 60 分钟）。视频播放完毕后录音仍保持开启，直到你手动点击 **“完成录音” (Finish Recording)** | 中高阶学习者、强化语流流利度、实时语感与节奏感 |
+| **🎯 逐句听读跟读 (Listen-and-Repeat)** | 点击单句或使用 **Shift+Click** 连续选取多句（无间断连续区间）。内置 Seek-Guard 机制确保视频从第一句准确定位播放至末尾并自动暂停，方便你完整复述所选文段 | 初学者与中阶学习者、追求精细纠音与语篇记忆 |
+| **🌊 流式同步跟读 (Simultaneous Shadowing)** | 请佩戴耳机。视频不间断连续播放，你实时同步开口跟读（支持 10–60+ 分钟长篇练习，并自动压缩音频上传）。视频播放完毕后录音仍保持开启，直到你手动点击 **“完成录音” (Finish Recording)** | 中高阶学习者、强化语流流利度、实时语感与节奏感 |
 
-### 3. 开口练习并获取反馈
+### 3. 开口练习并获取两阶段即时反馈
 
-1. **开口发音** —— AI 会实时展示语音转文字的结果。流式同步跟读模式会在自然的静音停顿间隙分段转录。
-2. **点击“完成录音” (Finish Recording)** —— 系统采用全队列自适应排空转录，彻底消除 25 秒强制截断，并在转录期间实时展示剩余进度（`Transcribing remaining audio (N chunk(s) left)...`），完整保留全量发音。
-3. **点击“分析跟读表现” (Analyze Shadowing Result)** —— 获取融合语音科学的深度评分报告与 AI 私教建议。
+1. **开口发音** —— AI 会实时展示语音转文字的结果。流式同步跟读模式下，本地 AI 会在自然静音停顿处分段流式传输至 Whisper，Gemini Cloud 则通过 WebSocket 实时流式识别并支持长录音自动接续。
+2. **点击“完成录音” (Finish Recording)** —— 系统完整保留并转录全量发音。针对 10–60+ 分钟的长篇录音，会自动改以高效率压缩音频上传。
+3. **点击“分析跟读表现” (Analyze Shadowing Result)** —— 采用**混合两阶段 AI 教练**：
+   - **第一阶段（< 1 秒即时呈现）：** 先安全保存你的录音文件，立即展示客观维度评分、音高曲线与 `<ruby>` 逐字对照视图。
+   - **第二阶段（后台异步 AI 指导）：** 在后台生成音素/拍节建议与专属练习法，完全不阻塞界面操作。在 **Gemini Cloud** 模式下，5 分钟内（`<= 300s`）的录音由 `gemini-4-hydrogen` 进行原生音频分析，超过 5 分钟或兜底情况则交由 `gemini-3.1-flash-lite` 进行遥测分析；在 **本地 AI** 模式下，则由 Qwen3.5 离线生成同等结构化建议。
+   - **重试与切换语言重新生成：** 若指导中断，点击 **Retry AI Coaching** 即可重试；若切换了界面语言，无需重录，直接点击 **Regenerate in [Language]** 就能以 English、日本語、繁體中文或简体中文重新生成分析报告！
 
 ### 4. 解读你的得分
 
@@ -2374,13 +2430,12 @@ EchoLearning 采用符合语音科学的**模式自适应评分机制 (Mode-Adap
 
 ## 核心功能一览
 
-### 📖 语境词典 (Contextual Dictionary)
+### 📖 四语言语境词典与界面 (`en`, `ja`, `zh-Hant`, `zh-Hans`)
 点击学习课件中的任意单词，即可查看：
-- 该单词**在当前句子具体语境下**的准确释义
-- 读音指南（英语显示国际音标 IPA，日语显示假名标注 Furigana）
-- 音调高低核对（日语声调 Pitch Accent 走向）
-- 真人发音朗读（离线即时播放音频）
-- 一键收藏至“生词本”（Vocabulary）
+- 该单词**在当前句子具体语境下**的准确释义（以你选择的界面语言：English、日本語、繁體中文或简体中文讲解）
+- 读音指南（英语显示国际音标 IPA，日语显示假名标注 Furigana）与日语声调核（Pitch Accent）
+- 真人发音朗读（本地模式使用 macOS `say`，云端模式使用 Gemini TTS —— 均在本地缓存即时播放）
+- 一键收藏至“生词本”（Vocabulary）；打开词典弹窗时若切换界面语言，系统会自动以新语言重新获取释义
 
 ### ✏️ 可编辑的课件文本 (Editable Transcripts)
 YouTube 自带字幕并不总是百分之百准确。只需点击任意句子旁边的编辑按钮，即可快速修正错别字或识别失误。对于日语文本，汉字上方的振假名注音会自动同步更新。
@@ -2388,8 +2443,22 @@ YouTube 自带字幕并不总是百分之百准确。只需点击任意句子旁
 ### 💾 随心保存，随时离线练习 (Save & Practice Later)
 所有生成的课件都会完整保存在你的 Mac 本地。你可以在浏览到感兴趣的视频时随手生成课件，几天或几周之后随时打开练习 —— 全程无需网络连接。
 
-### 🔄 随时切换 AI 模型 (Switch AI Models Anytime)
-在应用首页，通过 **模型选择**（Model Selection）下拉菜单即可无缝切换已安装的不同 AI 模型 —— 无需重启任何服务。
+### 🔄 双模式 AI：本地 AI（默认）与 Gemini Cloud 自由切换
+照常运行 `./scripts/start_all.sh` 启动后，系统会自动启动本地 AI 引擎（**Qwen3.5** + **whisper.cpp** + macOS `say`），无需任何 API 密钥或网络即可立即使用 **Local AI Models**。
+
+若希望体验云端高速运算、YouTube 原生音频解析与原生音频教练，随时可通过 **Practice Studio**（或首页）的 **模型选择 (Model Selection)** 下拉菜单切换至 **Gemini Cloud Models**：
+
+| 功能项目 | Local AI Models（默认离线本地） | Gemini Cloud Models（可选云端） |
+| :--- | :--- | :--- |
+| **隐私与费用** | 100% 离线运行于本地 Mac，完全免费 | 使用你自己的 Google Gemini API 密钥 |
+| **YouTube 课件生成** | `yt-dlp` 字幕/音频 + Whisper + `fugashi` | `gemini-4-hydrogen`（支持 `medium`/`high` 思考深度） |
+| **实时语音识别** | `whisper-server`（静音停顿分段流式） | `gemini-3.5-transcribe-live`（WebSocket，最多 8 次自动接续） |
+| **跟读 AI 教练** | 本地 Qwen3.5（通过 Google ADK 2.x） | `<= 5 分钟`：`gemini-4-hydrogen` 原生音频 · `> 5 分钟`：`gemini-3.1-flash-lite` |
+| **词典与发音示范** | 本地 Qwen3.5 + macOS `say`（`Kyoko` / `Samantha`） | `gemini-3.1-flash-lite` + `gemini-3.8-flash-lite-tts`（`Aoede` / `Kore`） |
+
+> [!NOTE]
+> **仅限本机的 API 密钥安全防护：**
+> Gemini API 密钥仅保存在 Mac 本机 `data/.gemini_api_key`（权限 `0600`，排除于 Git 和数据库备份之外），界面仅脱敏显示 `AIza••••xxxx`。若已保存密钥，下次切换时可一键点击 **Use Saved API Key**；所有新增、覆盖或清除密钥的操作严格限制仅能从 `localhost` 执行，通过 Tailscale 连接的远程设备无法查看或修改密钥。
 
 ---
 
@@ -2683,7 +2752,7 @@ flowchart TD
     subgraph S3 ["3. AI 智能辅导引擎"]
         MIC --> WHISPER["⚡ 本地语音识别\n(Whisper)"]
         WHISPER --> ANALYSIS["📊 声学特征分析\n(音高、语速与节奏)"]
-        ANALYSIS --> COACH["🤖 AI 导师\n(基于 ADK 调用的 Qwen3.5)"]
+        ANALYSIS --> COACH["🤖 第二阶段 AI 导师\n(本地 ADK Qwen3.5 或 Gemini Cloud)"]
         COACH --> REPORT["📋 评分报表与\n针对性改进建议"]
         REPORT --> DB
     end
@@ -2703,14 +2772,12 @@ flowchart TD
 ## 运行测试（面向开发者）
 
 ```bash
-# Python 后端测试套件
-./adk_backend/.venv/bin/pytest tests/ -v
+# Python 后端测试套件与代码检查
+./adk_backend/.venv/bin/ruff check adk_backend
+./adk_backend/.venv/bin/pytest adk_backend/tests tests -v
 
-# TypeScript 代码规范检查
-npm run lint
-
-# 构建生产环境前端资源
-npm run build
+# TypeScript 类型检查与构建生产环境前端资源
+npx tsc --noEmit && npm run build
 
 # 检查系统健康运行状态
 curl -s http://127.0.0.1:3000/api/health | jq .

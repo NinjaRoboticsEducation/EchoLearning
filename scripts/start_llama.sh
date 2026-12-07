@@ -147,4 +147,5 @@ exec "$LLAMA_BIN" \
   --threads "$THREADS" \
   --threads-batch "$THREADS" \
   --jinja \
+  --reasoning off \
   -ngl "$NGL"

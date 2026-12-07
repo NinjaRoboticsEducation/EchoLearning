@@ -17,20 +17,25 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AiProvider,
   DiffToken,
   LanguageCode,
   ShadowingAssessmentReport,
   ShadowingMode,
   TranscribePreviewResult,
   TranscriptSegment,
+  UiLocale,
 } from '../types';
 import {
   blobToBase64,
   cleanRepetitionLoops,
+  ClientPcmAcoustics,
+  computeFullPcmAcoustics,
   computePcmTelemetry,
   concatFloat32Arrays,
   downsampleTo16kMono,
   encodeWav16kMono,
+  float32ToInt16Bytes,
   float32ToPcm16Wav,
   splitPcmAtSilenceBoundary,
 } from '../utils/audio';
@@ -53,6 +58,7 @@ export interface TakeSnapshot {
   targetDurationSec: number;
   mode: ShadowingMode;
   language: LanguageCode;
+  provider: AiProvider;
   startSec: number;
   endSec: number;
 }
@@ -67,6 +73,7 @@ export interface S05PreviewState {
   isStreamingChunk?: boolean;
   pendingTranscribeChunks?: number;
   recordingSec?: number;
+  provider?: AiProvider;
 }
 
 interface ShadowingStudioProps {
@@ -74,6 +81,8 @@ interface ShadowingStudioProps {
   videoTitle: string;
   channel: string;
   language: LanguageCode;
+  uiLocale?: UiLocale;
+  activeProvider?: AiProvider;
   mode: ShadowingMode;
   showFurigana?: boolean;
   allSegments: TranscriptSegment[];
@@ -82,13 +91,11 @@ interface ShadowingStudioProps {
   isEvaluating: boolean;
   playerHandleRef: React.MutableRefObject<YouTubePlayerHandle | null>;
   onModeChange: (mode: ShadowingMode) => void;
-  onSetAutoPauseAtSec: (sec: number | null) => void;
   onClearLoopSegment: () => void;
   onReportGenerated: (report: ShadowingAssessmentReport) => void;
   onPreviewStateChange?: (state: S05PreviewState) => void;
   onBusyStateChange?: (busy: boolean) => void;
   onEvaluationError?: (error: string | null) => void;
-  autoPauseTriggerCount: number;
   videoEndedCount?: number;
   latestReport?: ShadowingAssessmentReport | null;
   onAdvanceToNextSegment?: () => TranscriptSegment | null;
@@ -98,14 +105,77 @@ interface ShadowingStudioProps {
   ) => TranscriptSegment | null;
   triggerAnalyzeRef?: React.MutableRefObject<(() => void) | null>;
   triggerRecordAgainRef?: React.MutableRefObject<(() => void) | null>;
+  triggerStartListenRepeatRef?: React.MutableRefObject<
+    ((segments: TranscriptSegment[]) => void) | null
+  >;
 }
 
 const MAX_RECORDING_SEC = 3600;
+const LIVE_VAD_SILENCE_MS = 650;
 const MIN_STREAM_TRIGGER_SAMPLES = 16000 * 8;
 const MIN_STREAM_CHUNK_SAMPLES = 16000 * 6;
 const MAX_STREAM_CHUNK_SAMPLES = 16000 * 18;
 const MAX_DRAIN_CHUNK_SAMPLES = 16000 * 20;
 const MIN_TAIL_SAMPLES = Math.floor(16000 * 0.35);
+const COMPRESSED_UPLOAD_THRESHOLD_BYTES = 12 * 1024 * 1024;
+const INLINE_DATA_URL_MAX_BYTES = 4 * 1024 * 1024;
+
+function computeContinuousSpan(
+  segs: TranscriptSegment[]
+): { startTime: number; endTime: number } {
+  if (!segs || segs.length === 0) {
+    return { startTime: 0, endTime: 6 };
+  }
+  const sorted = [...segs].sort(
+    (a, b) => a.index - b.index || a.startTime - b.startTime
+  );
+  const startTime = Math.max(0, sorted[0].startTime);
+  const lastEnd = sorted.reduce(
+    (maxEnd, seg) => Math.max(maxEnd, seg.endTime),
+    sorted[sorted.length - 1].endTime
+  );
+  return {
+    startTime,
+    endTime: Math.max(startTime + 0.4, lastEnd),
+  };
+}
+
+function pickUploadAudio(
+  wavBlob: Blob,
+  rawBlob: Blob | null
+): { blob: Blob; filename: string; isCompressed: boolean } {
+  if (wavBlob.size > COMPRESSED_UPLOAD_THRESHOLD_BYTES && rawBlob && rawBlob.size > 0) {
+    const mime = (rawBlob.type || '').toLowerCase();
+    const filename = mime.includes('mp4')
+      ? 'take.mp4'
+      : mime.includes('ogg')
+      ? 'take.ogg'
+      : 'take.webm';
+    return { blob: rawBlob, filename, isCompressed: true };
+  }
+  return { blob: wavBlob, filename: 'take.wav', isCompressed: false };
+}
+
+function describeUnexpectedHtmlResponse(
+  status: number,
+  redirected: boolean,
+  rawText: string
+): string {
+  if (status === 413) {
+    return 'Recording upload exceeded the server payload limit. Try a shorter recording or ensure browser Opus compression is enabled.';
+  }
+  const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+  const pageTitle = titleMatch ? titleMatch[1].trim() : '';
+  if (redirected || /cookie check|sign in|auth/i.test(pageTitle)) {
+    return 'Your preview session expired during the long recording. Please refresh the page to renew your session and try analyzing again.';
+  }
+  if (/starting server|warming up/i.test(pageTitle)) {
+    return 'The server proxy timed out or was waking up. Your recording is still ready below—click Analyze Result again in a few seconds.';
+  }
+  return `Shadowing analysis returned an unexpected non-JSON response (HTTP ${status}${
+    pageTitle ? ` · ${pageTitle}` : ''
+  }). Please click Analyze Result again.`;
+}
 
 function extractChunkWordConfidences(data: Record<string, any>): number[] {
   const confs: number[] = [];
@@ -281,6 +351,43 @@ function normalizeReportFromAnalyzeApi(
       ? data.actionableImprovements
       : [],
     recommendedRetryText: data.recommendedRetryText,
+    audioCoaching: data.audioCoaching || undefined,
+    phoneme_issues: Array.isArray(data.phoneme_issues)
+      ? data.phoneme_issues
+      : Array.isArray(data.audioCoaching?.phoneme_issues)
+      ? data.audioCoaching.phoneme_issues
+      : undefined,
+    rhythm_and_intonation_notes: Array.isArray(data.rhythm_and_intonation_notes)
+      ? data.rhythm_and_intonation_notes
+      : Array.isArray(data.audioCoaching?.rhythm_and_intonation_notes)
+      ? data.audioCoaching.rhythm_and_intonation_notes
+      : undefined,
+    top_2_actionable_drills: Array.isArray(data.top_2_actionable_drills)
+      ? data.top_2_actionable_drills
+      : Array.isArray(data.audioCoaching?.top_2_actionable_drills)
+      ? data.audioCoaching.top_2_actionable_drills
+      : undefined,
+    encouragement:
+      typeof data.encouragement === 'string'
+        ? data.encouragement
+        : typeof data.audioCoaching?.encouragement === 'string'
+        ? data.audioCoaching.encouragement
+        : undefined,
+    coachingSource: typeof data.coachingSource === 'string' ? data.coachingSource : undefined,
+    coachingStatus:
+      data.coachingStatus === 'pending' ||
+      data.coachingStatus === 'loading' ||
+      data.coachingStatus === 'complete' ||
+      data.coachingStatus === 'failed'
+        ? data.coachingStatus
+        : undefined,
+    coachingTier:
+      data.coachingTier === 'native_audio' ||
+      data.coachingTier === 'telemetry' ||
+      data.coachingTier === 'local_llm'
+        ? data.coachingTier
+        : undefined,
+    coachingError: typeof data.coachingError === 'string' ? data.coachingError : undefined,
     audioDataUrl,
     audioUrl: recordingId ? `/api/audio/${encodeURIComponent(recordingId)}` : undefined,
     recordingId,
@@ -294,7 +401,18 @@ function normalizeReportFromAnalyzeApi(
       : undefined,
     energyDb: typeof data.energyDb === 'number' ? data.energyDb : undefined,
     speechRateWpm,
-    analysisMethod: data.analysisMethod || 'local_acoustic_adk',
+    uiLocale:
+      data.uiLocale === 'ja' ||
+      data.uiLocale === 'zh-Hant' ||
+      data.uiLocale === 'zh-Hans' ||
+      data.uiLocale === 'en'
+        ? data.uiLocale
+        : undefined,
+    analysisMethod:
+      data.analysisMethod ||
+      (snapshot.provider === 'gemini_cloud'
+        ? 'deterministic_acoustics_gemini_coaching'
+        : 'local_acoustic_adk'),
   };
 }
 
@@ -303,6 +421,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   videoTitle,
   channel,
   language,
+  uiLocale = 'en',
+  activeProvider = 'local',
   mode,
   showFurigana = true,
   allSegments,
@@ -311,19 +431,17 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   isEvaluating,
   playerHandleRef,
   onModeChange,
-  onSetAutoPauseAtSec,
   onClearLoopSegment,
   onReportGenerated,
   onPreviewStateChange,
   onBusyStateChange,
   onEvaluationError,
-  autoPauseTriggerCount,
   videoEndedCount = 0,
   latestReport,
-  onAdvanceToNextSegment,
   onAdvanceToSegmentIndex,
   triggerAnalyzeRef,
   triggerRecordAgainRef,
+  triggerStartListenRepeatRef,
 }) => {
   const [sessionState, setSessionState] = useState<RecordingSessionState>('idle');
   const sessionStateRef = useRef<RecordingSessionState>('idle');
@@ -349,7 +467,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     useState<TranscriptSegment[] | null>(null);
   const [videoEndedDuringRecording, setVideoEndedDuringRecording] = useState(false);
   const videoEndedAtStartRef = useRef<number>(0);
-  const autoPauseAtStartRef = useRef<number>(0);
+  const videoEndedCountRef = useRef<number>(videoEndedCount);
+  videoEndedCountRef.current = videoEndedCount;
   const [consecutiveTakeState, setConsecutiveTakeState] = useState<{
     segmentKey: string;
     count: number;
@@ -358,8 +477,12 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const recordedRawBlobRef = useRef<Blob | null>(null);
+  const recordedAcousticsRef = useRef<ClientPcmAcoustics | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const prewarmedStreamRef = useRef<MediaStream | null>(null);
+  const prewarmedAudioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const silentGainRef = useRef<GainNode | null>(null);
@@ -373,6 +496,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   const pendingSnapshotRef = useRef<TakeSnapshot | null>(null);
 
   const pcmChunksRef = useRef<Float32Array[]>([]);
+
+  // Local chunked Whisper streaming state
   const unflushedChunksRef = useRef<Float32Array[]>([]);
   const unflushedSamplesCountRef = useRef<number>(0);
   const streamedTextPartsRef = useRef<string[]>([]);
@@ -395,12 +520,19 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   });
   const streamQueuePromiseRef = useRef<Promise<void>>(Promise.resolve());
   const activeStreamCountRef = useRef<number>(0);
+  const whisperCoveredWebSpeechLenRef = useRef<number>(0);
+
+  // Gemini Live WebSocket ASR state
+  const liveWsRef = useRef<WebSocket | null>(null);
+  const liveAsrTextRef = useRef<string>('');
+  const liveAsrErrorRef = useRef<string | null>(null);
+  const liveCompleteResolveRef = useRef<((text: string) => void) | null>(null);
+
   const streamAbortControllersRef = useRef<Set<AbortController>>(new Set());
   const speechRecognitionRef = useRef<any>(null);
   const webSpeechFinalRef = useRef<string>('');
   const webSpeechInterimRef = useRef<string>('');
   const webSpeechLiveRef = useRef<string>('');
-  const whisperCoveredWebSpeechLenRef = useRef<number>(0);
 
   const effectiveSegments =
     mode === 'listen_repeat'
@@ -419,10 +551,13 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   const targetText = effectiveSegments
     .map((s) => s.text)
     .join(language === 'ja' ? '' : ' ');
-  const startSec = effectiveSegments[0]?.startTime || 0;
-  const endSec =
-    effectiveSegments[effectiveSegments.length - 1]?.endTime || startSec + 6;
+  const span = computeContinuousSpan(effectiveSegments);
+  const startSec = span.startTime;
+  const endSec = span.endTime;
   const targetDurationSec = Math.max(2, endSec - startSec);
+
+  const displayProvider: AiProvider =
+    pendingSnapshotRef.current?.provider || takeSnapshot?.provider || activeProvider;
 
   const isBusy = [
     'permission',
@@ -448,6 +583,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       isStreamingChunk,
       pendingTranscribeChunks,
       recordingSec,
+      provider: takeSnapshot?.provider || activeProvider,
     });
   }, [
     sessionState,
@@ -459,10 +595,16 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     isStreamingChunk,
     pendingTranscribeChunks,
     recordingSec,
+    activeProvider,
     onPreviewStateChange,
   ]);
 
-  const computeCombinedLiveText = (lang: LanguageCode): string => {
+  const computeCombinedLiveText = (lang: LanguageCode, provider: AiProvider): string => {
+    if (provider === 'gemini_cloud') {
+      const geminiLiveText = liveAsrTextRef.current.trim();
+      if (geminiLiveText) return geminiLiveText;
+      return webSpeechLiveRef.current.trim();
+    }
     const sep = lang === 'ja' ? '' : ' ';
     const whisperText = streamedTextPartsRef.current.join(sep).trim();
     const webText = webSpeechLiveRef.current.trim();
@@ -484,6 +626,141 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     return webTail ? `${whisperText}${sep}${webTail}`.trim() : whisperText;
   };
 
+  const closeLiveAsrSocket = () => {
+    const ws = liveWsRef.current;
+    liveWsRef.current = null;
+    if (liveCompleteResolveRef.current) {
+      const resolve = liveCompleteResolveRef.current;
+      liveCompleteResolveRef.current = null;
+      resolve(liveAsrTextRef.current.trim());
+    }
+    if (ws) {
+      try {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const openLiveAsrSocket = (lang: LanguageCode, generation: number) => {
+    closeLiveAsrSocket();
+    if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return;
+    try {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/api/shadowing/live?language=${encodeURIComponent(
+        lang
+      )}&silence_ms=${LIVE_VAD_SILENCE_MS}`;
+      const ws = new WebSocket(url);
+      ws.binaryType = 'arraybuffer';
+      liveWsRef.current = ws;
+
+      ws.onopen = () => {
+        if (generation !== captureGeneration.current) {
+          ws.close();
+          return;
+        }
+        setIsStreamingChunk(true);
+      };
+
+      ws.onmessage = (event) => {
+        if (generation !== captureGeneration.current) return;
+        if (typeof event.data !== 'string') return;
+        let msg: any;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (msg.type === 'transcript') {
+          const full = cleanRepetitionLoops(String(msg.text || ''));
+          if (full) {
+            liveAsrTextRef.current = full;
+            setLiveRecognizedText(computeCombinedLiveText(lang, 'gemini_cloud'));
+          }
+        } else if (msg.type === 'complete') {
+          const full = cleanRepetitionLoops(String(msg.text || liveAsrTextRef.current || ''));
+          if (full) {
+            liveAsrTextRef.current = full;
+            setLiveRecognizedText(full);
+          }
+          if (liveCompleteResolveRef.current) {
+            const resolve = liveCompleteResolveRef.current;
+            liveCompleteResolveRef.current = null;
+            resolve(full);
+          }
+        } else if (msg.type === 'status') {
+          if (msg.state === 'error' && msg.message) {
+            liveAsrErrorRef.current = String(msg.message);
+            setIsStreamingChunk(false);
+          } else if (msg.state === 'connected') {
+            setIsStreamingChunk(true);
+          } else if (msg.state === 'disconnected') {
+            setIsStreamingChunk(false);
+          }
+        }
+      };
+
+      ws.onerror = () => {
+        if (generation === captureGeneration.current) {
+          setIsStreamingChunk(false);
+        }
+      };
+
+      ws.onclose = () => {
+        if (liveWsRef.current === ws) {
+          liveWsRef.current = null;
+        }
+        if (generation === captureGeneration.current) {
+          setIsStreamingChunk(false);
+        }
+        if (liveCompleteResolveRef.current) {
+          const resolve = liveCompleteResolveRef.current;
+          liveCompleteResolveRef.current = null;
+          resolve(liveAsrTextRef.current.trim());
+        }
+      };
+    } catch {
+      // Fall back gracefully to post-recording Gemini transcription
+    }
+  };
+
+  const finishLiveAsrSocket = async (): Promise<string> => {
+    const ws = liveWsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      closeLiveAsrSocket();
+      return liveAsrTextRef.current.trim();
+    }
+    return new Promise<string>((resolve) => {
+      const timer = window.setTimeout(() => {
+        liveCompleteResolveRef.current = null;
+        closeLiveAsrSocket();
+        resolve(liveAsrTextRef.current.trim());
+      }, 2800);
+
+      liveCompleteResolveRef.current = (finalText: string) => {
+        window.clearTimeout(timer);
+        closeLiveAsrSocket();
+        resolve(finalText);
+      };
+
+      try {
+        ws.send(JSON.stringify({ type: 'stop' }));
+      } catch {
+        window.clearTimeout(timer);
+        liveCompleteResolveRef.current = null;
+        closeLiveAsrSocket();
+        resolve(liveAsrTextRef.current.trim());
+      }
+    });
+  };
+
   const revokeActiveAudioUrl = () => {
     if (activeUrlRef.current) {
       URL.revokeObjectURL(activeUrlRef.current);
@@ -492,6 +769,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   };
 
   const abortPendingTranscriptions = () => {
+    closeLiveAsrSocket();
     streamAbortControllersRef.current.forEach((controller) => {
       try {
         controller.abort();
@@ -519,13 +797,50 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     };
     streamQueuePromiseRef.current = Promise.resolve();
     activeStreamCountRef.current = 0;
+    whisperCoveredWebSpeechLenRef.current = 0;
+    liveAsrTextRef.current = '';
+    liveAsrErrorRef.current = null;
     webSpeechFinalRef.current = '';
     webSpeechInterimRef.current = '';
     webSpeechLiveRef.current = '';
-    whisperCoveredWebSpeechLenRef.current = 0;
     setLiveRecognizedText('');
     setIsStreamingChunk(false);
     setPendingTranscribeChunks(0);
+  };
+
+  const releasePrewarmedResources = () => {
+    if (prewarmedStreamRef.current) {
+      prewarmedStreamRef.current.getTracks().forEach((t) => t.stop());
+      prewarmedStreamRef.current = null;
+    }
+    if (prewarmedAudioCtxRef.current) {
+      prewarmedAudioCtxRef.current.close().catch(() => {});
+      prewarmedAudioCtxRef.current = null;
+    }
+  };
+
+  const consumePrewarmedResources = (): {
+    stream: MediaStream;
+    audioCtx: AudioContext;
+  } | null => {
+    const stream = prewarmedStreamRef.current;
+    const audioCtx = prewarmedAudioCtxRef.current;
+    prewarmedStreamRef.current = null;
+    prewarmedAudioCtxRef.current = null;
+
+    const hasLiveTrack = Boolean(
+      stream && stream.getAudioTracks().some((t) => t.readyState === 'live')
+    );
+    if (hasLiveTrack && stream && audioCtx && audioCtx.state !== 'closed') {
+      return { stream, audioCtx };
+    }
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+    }
+    if (audioCtx && audioCtx.state !== 'closed') {
+      audioCtx.close().catch(() => {});
+    }
+    return null;
   };
 
   const stopAllCaptureResources = () => {
@@ -579,7 +894,9 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   useEffect(() => {
     return () => {
       captureGeneration.current += 1;
+      playerHandleRef.current?.cancelSegmentRange({ pauseVideo: false, silent: true });
       abortPendingTranscriptions();
+      releasePrewarmedResources();
       stopAllCaptureResources();
       revokeActiveAudioUrl();
     };
@@ -630,33 +947,17 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     };
   }, [sessionState]);
 
-  // Auto-start recording when Listen-Then-Repeat finishes playing native clip
-  useEffect(() => {
-    if (
-      autoPauseTriggerCount <= 0 ||
-      autoPauseTriggerCount <= autoPauseAtStartRef.current
-    ) {
-      return;
-    }
-    if (sessionState === 'listening') {
-      onSetAutoPauseAtSec(null);
-      startMicrophoneCapture(pendingSnapshotRef.current || undefined);
-    }
-  }, [autoPauseTriggerCount]);
-
-  // Handle YouTube ENDED event during listening (last-segment listen_repeat) or Simultaneous recording
+  // Handle YouTube ENDED event during Simultaneous recording (never auto-stops simultaneous mode)
   useEffect(() => {
     if (videoEndedCount <= 0 || videoEndedCount <= videoEndedAtStartRef.current) {
       return;
     }
-    if (mode === 'listen_repeat' && sessionState === 'listening') {
-      onSetAutoPauseAtSec(null);
-      startMicrophoneCapture(pendingSnapshotRef.current || undefined);
-    } else if (
-      mode === 'simultaneous' &&
-      (sessionState === 'recording' || sessionState === 'paused')
+    const activeMode = pendingSnapshotRef.current?.mode || mode;
+    if (
+      activeMode === 'simultaneous' &&
+      (sessionStateRef.current === 'recording' || sessionStateRef.current === 'paused')
     ) {
-      // Simultaneous mode NEVER auto-stops on video end; display subtle hint until user clicks Finish Recording
+      videoEndedAtStartRef.current = videoEndedCount;
       setVideoEndedDuringRecording(true);
     }
   }, [videoEndedCount]);
@@ -670,6 +971,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       setFinalizeError(null);
       setPreviewResult(null);
       setRecordedWavBlob(null);
+      recordedRawBlobRef.current = null;
+      recordedAcousticsRef.current = null;
       revokeActiveAudioUrl();
       setRecordedAudioUrl(null);
       setTakeSnapshot(null);
@@ -685,15 +988,30 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     }
   }, [recordingSec, sessionState]);
 
+  // Keep proxy/auth session warm during long recordings (every 3 minutes)
+  useEffect(() => {
+    const isLongActive =
+      sessionState === 'listening' ||
+      sessionState === 'recording' ||
+      sessionState === 'paused' ||
+      sessionState === 'finalizing';
+    if (!isLongActive) return;
+    const keepAliveId = window.setInterval(() => {
+      void fetch('/api/health', { method: 'GET', cache: 'no-store' }).catch(() => {});
+    }, 180_000);
+    return () => window.clearInterval(keepAliveId);
+  }, [sessionState]);
+
   const createSnapshot = (segs: TranscriptSegment[], currentMode: ShadowingMode): TakeSnapshot => {
-    const sStart = segs[0]?.startTime || 0;
-    const sEnd = segs[segs.length - 1]?.endTime || sStart + 6;
+    const { startTime: sStart, endTime: sEnd } = computeContinuousSpan(segs);
+    const totalDur = Math.max(2, sEnd - sStart);
     return {
       targetText: segs.map((s) => s.text).join(language === 'ja' ? '' : ' '),
       segmentIds: segs.map((s) => s.id),
-      targetDurationSec: Math.max(2, sEnd - sStart),
+      targetDurationSec: totalDur,
       mode: currentMode,
       language,
+      provider: activeProvider,
       startSec: sStart,
       endSec: sEnd,
     };
@@ -731,6 +1049,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           form.append('audio', chunkWavBlob, 'chunk.wav');
           form.append('language', snapshot.language);
           form.append('target_text', snapshot.targetText);
+          form.append('provider', snapshot.provider);
 
           const res = await fetch('/api/shadowing/transcribe', {
             method: 'POST',
@@ -776,8 +1095,10 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
               streamedMetricsRef.current.pitchContour = combined;
             }
           }
-          if (data.whisperError) {
-            streamedMetricsRef.current.whisperError = String(data.whisperError);
+          if (data.whisperError || data.asrError) {
+            streamedMetricsRef.current.whisperError = String(
+              data.whisperError || data.asrError
+            );
           }
 
           const recognized = cleanRepetitionLoops(
@@ -789,7 +1110,9 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
               whisperCoveredWebSpeechLenRef.current,
               dispatchedWebLen
             );
-            setLiveRecognizedText(computeCombinedLiveText(snapshot.language));
+            setLiveRecognizedText(
+              computeCombinedLiveText(snapshot.language, snapshot.provider)
+            );
           }
         } catch (err: any) {
           if (generation === captureGeneration.current && err?.name !== 'AbortError') {
@@ -846,33 +1169,70 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           }
         }
       }
-      const isMultiSentenceListenRepeat =
-        activeMode === 'listen_repeat' && activeSnapshot.segmentIds.length > 1;
-      const streamTriggerSamples =
-        activeMode === 'simultaneous' || isMultiSentenceListenRepeat
-          ? MIN_STREAM_TRIGGER_SAMPLES
-          : MAX_STREAM_CHUNK_SAMPLES;
-      if (
-        (activeMode === 'simultaneous' || activeMode === 'listen_repeat') &&
-        sessionStateRef.current === 'recording' &&
-        activeStreamCountRef.current === 0 &&
-        unflushedSamplesCountRef.current >= streamTriggerSamples &&
-        unflushedChunksRef.current.length > 0
-      ) {
-        const { flushSlice, remainingChunks, remainingSamples } =
-          splitPcmAtSilenceBoundary(
-            unflushedChunksRef.current,
-            MIN_STREAM_CHUNK_SAMPLES,
-            MAX_STREAM_CHUNK_SAMPLES,
-            16000
-          );
-        unflushedChunksRef.current = remainingChunks;
-        unflushedSamplesCountRef.current = remainingSamples;
-        if (flushSlice.length > 0) {
-          enqueueStreamChunk(flushSlice, pendingSnapshotRef.current || snapshot, generation);
+
+      // Local chunked Whisper streaming (when activeProvider === 'local')
+      if (activeSnapshot.provider === 'local') {
+        const isMultiSentenceListenRepeat =
+          activeMode === 'listen_repeat' && activeSnapshot.segmentIds.length > 1;
+        const streamTriggerSamples =
+          activeMode === 'simultaneous' || isMultiSentenceListenRepeat
+            ? MIN_STREAM_TRIGGER_SAMPLES
+            : MAX_STREAM_CHUNK_SAMPLES;
+        if (
+          (activeMode === 'simultaneous' || activeMode === 'listen_repeat') &&
+          sessionStateRef.current === 'recording' &&
+          activeStreamCountRef.current === 0 &&
+          unflushedSamplesCountRef.current >= streamTriggerSamples &&
+          unflushedChunksRef.current.length > 0
+        ) {
+          const { flushSlice, remainingChunks, remainingSamples } =
+            splitPcmAtSilenceBoundary(
+              unflushedChunksRef.current,
+              MIN_STREAM_CHUNK_SAMPLES,
+              MAX_STREAM_CHUNK_SAMPLES,
+              16000
+            );
+          unflushedChunksRef.current = remainingChunks;
+          unflushedSamplesCountRef.current = remainingSamples;
+          if (flushSlice.length > 0) {
+            enqueueStreamChunk(flushSlice, activeSnapshot, generation);
+          }
         }
       }
     }, 150);
+  };
+
+  const recoverFullPcm = async (
+    capturedPcmChunks: Float32Array[],
+    rawBlob: Blob,
+    generation: number
+  ): Promise<Float32Array | null> => {
+    let fullPcm = concatFloat32Arrays(capturedPcmChunks);
+    if (
+      rawBlob.size > 0 &&
+      fullPcm.length / 16000 < Math.max(1.5, recordingSecRef.current * 0.75)
+    ) {
+      try {
+        const recovered = await encodeWav16kMono(rawBlob);
+        if (generation !== captureGeneration.current) return null;
+        if (recovered.durationSec > fullPcm.length / 16000) {
+          const buf = await recovered.wavBlob.arrayBuffer();
+          if (generation !== captureGeneration.current) return null;
+          if (buf.byteLength > 44) {
+            const view = new DataView(buf, 44);
+            const sampleCount = Math.floor((buf.byteLength - 44) / 2);
+            const recoveredPcm = new Float32Array(sampleCount);
+            for (let i = 0; i < sampleCount; i += 1) {
+              recoveredPcm[i] = view.getInt16(i * 2, true) / 32768;
+            }
+            fullPcm = recoveredPcm;
+          }
+        }
+      } catch {
+        // Keep captured PCM if MediaRecorder decoding fails
+      }
+    }
+    return fullPcm;
   };
 
   const finalizeRecordedAudio = async (
@@ -885,6 +1245,155 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     setFinalizeError(null);
 
     try {
+      recordedRawBlobRef.current = rawBlob && rawBlob.size > 0 ? rawBlob : null;
+      recordedAcousticsRef.current = null;
+
+      // Cloud mode: drain Gemini Live WebSocket ASR and run full client-side acoustics
+      if (snapshot.provider === 'gemini_cloud') {
+        const liveFinalText = await finishLiveAsrSocket();
+        if (generation !== captureGeneration.current) return;
+
+        let fullWavBlob: Blob;
+        let durationSec = durationFallback;
+        let rmsDb = -60;
+        let isSilent = true;
+        let silenceRatio = 1.0;
+        let pauseCount = 0;
+        let pitchContour: number[] | undefined;
+
+        if (pcmChunksRef.current.length > 0) {
+          const fullPcm = await recoverFullPcm(pcmChunksRef.current, rawBlob, generation);
+          if (!fullPcm || generation !== captureGeneration.current) return;
+
+          const fullAcoustics = computeFullPcmAcoustics(fullPcm, 16000);
+          recordedAcousticsRef.current = fullAcoustics;
+          fullWavBlob = float32ToPcm16Wav(fullPcm, 16000);
+          durationSec =
+            fullAcoustics.durationSec > 0 ? fullAcoustics.durationSec : durationFallback;
+          rmsDb = fullAcoustics.rmsDb;
+          isSilent = fullAcoustics.isSilent;
+          silenceRatio = fullAcoustics.silenceRatio;
+          pauseCount = fullAcoustics.pauseCount;
+          if (fullAcoustics.pitchContour.length > 0) {
+            pitchContour = fullAcoustics.pitchContour;
+          }
+        } else {
+          const encoded = await encodeWav16kMono(rawBlob);
+          if (generation !== captureGeneration.current) return;
+          fullWavBlob = encoded.wavBlob;
+          durationSec = encoded.durationSec || durationFallback;
+          rmsDb = encoded.rmsDb;
+          isSilent = rmsDb < -48;
+          silenceRatio = isSilent ? 1.0 : 0.2;
+        }
+
+        revokeActiveAudioUrl();
+        const playbackUrl = URL.createObjectURL(fullWavBlob);
+        activeUrlRef.current = playbackUrl;
+        setRecordedAudioUrl(playbackUrl);
+        setRecordedWavBlob(fullWavBlob);
+
+        let recognizedText = cleanRepetitionLoops(
+          liveFinalText || liveAsrTextRef.current.trim()
+        );
+        let asrError = liveAsrErrorRef.current || undefined;
+        let wordConfidences: number[] = [];
+        let meanConfidence: number | undefined;
+
+        // Fallback to /api/shadowing/transcribe if Live WebSocket returned empty text on voiced audio
+        if (!recognizedText && !isSilent) {
+          const controller = new AbortController();
+          streamAbortControllersRef.current.add(controller);
+          const timeoutId = window.setTimeout(() => controller.abort(), 120000);
+          try {
+            const upload = pickUploadAudio(fullWavBlob, recordedRawBlobRef.current);
+            const form = new FormData();
+            form.append('audio', upload.blob, upload.filename);
+            form.append('language', snapshot.language);
+            form.append('target_text', snapshot.targetText);
+            form.append('duration_sec', String(durationSec));
+            form.append('provider', 'gemini_cloud');
+            if (recordedAcousticsRef.current) {
+              form.append(
+                'client_acoustics_json',
+                JSON.stringify(recordedAcousticsRef.current)
+              );
+            }
+
+            const res = await fetch('/api/shadowing/transcribe', {
+              method: 'POST',
+              body: form,
+              signal: controller.signal,
+            });
+            if (generation !== captureGeneration.current) return;
+            const contentType = res.headers.get('content-type') || '';
+            const data = contentType.includes('application/json')
+              ? await res.json().catch(() => ({}))
+              : {};
+            if (generation !== captureGeneration.current) return;
+
+            if (!res.ok) {
+              asrError =
+                typeof data?.detail === 'string'
+                  ? data.detail
+                  : data?.error ||
+                    `Gemini speech transcription failed (HTTP ${res.status}).`;
+            } else {
+              recognizedText = cleanRepetitionLoops(String(data.recognizedText ?? ''));
+              isSilent = Boolean(data.isSilent);
+              durationSec = Number(data.durationSec ?? durationSec);
+              rmsDb = Number(data.rmsDb ?? rmsDb);
+              pauseCount = Number(data.pauseCount ?? pauseCount);
+              silenceRatio = Number(data.silenceRatio ?? silenceRatio);
+              if (Array.isArray(data.pitchContour) && data.pitchContour.length > 0) {
+                pitchContour = data.pitchContour;
+              }
+              wordConfidences = extractChunkWordConfidences(data);
+              meanConfidence = computeMeanConfidence(wordConfidences);
+              if (data.asrError || data.whisperError) {
+                asrError = String(data.asrError || data.whisperError);
+              }
+            }
+          } catch (err: any) {
+            if (generation !== captureGeneration.current) return;
+            asrError =
+              err?.name === 'AbortError'
+                ? 'Gemini speech transcription timed out.'
+                : err?.message || 'Gemini speech transcription failed.';
+          } finally {
+            window.clearTimeout(timeoutId);
+            streamAbortControllersRef.current.delete(controller);
+          }
+        }
+
+        if (!recognizedText) {
+          recognizedText = cleanRepetitionLoops(webSpeechLiveRef.current.trim());
+        }
+        if (recognizedText.length > 0) {
+          isSilent = false;
+        }
+
+        const preview: TranscribePreviewResult = {
+          recognizedText,
+          isSilent,
+          durationSec,
+          rmsDb,
+          pauseCount,
+          silenceRatio,
+          pitchContour,
+          wordConfidences: wordConfidences.length > 0 ? wordConfidences : undefined,
+          meanConfidence,
+          asrError,
+          chunkCount: 1,
+        };
+
+        setPreviewResult(preview);
+        setTakeSnapshot(snapshot);
+        updateSessionState('ready');
+        return;
+      }
+
+      // Local mode: chunked Whisper streaming + full PCM acoustics
       if (pcmChunksRef.current.length > 0) {
         const capturedPcmChunks = pcmChunksRef.current;
 
@@ -896,33 +1405,11 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           unflushedChunksRef.current = [];
           unflushedSamplesCountRef.current = 0;
 
-          let fullPcm = concatFloat32Arrays(capturedPcmChunks);
-          if (
-            rawBlob.size > 0 &&
-            fullPcm.length / 16000 < Math.max(1.5, recordingSecRef.current * 0.75)
-          ) {
-            try {
-              const recovered = await encodeWav16kMono(rawBlob);
-              if (generation !== captureGeneration.current) return;
-              if (recovered.durationSec > fullPcm.length / 16000) {
-                const buf = await recovered.wavBlob.arrayBuffer();
-                if (generation !== captureGeneration.current) return;
-                if (buf.byteLength > 44) {
-                  const view = new DataView(buf, 44);
-                  const sampleCount = Math.floor((buf.byteLength - 44) / 2);
-                  const recoveredPcm = new Float32Array(sampleCount);
-                  for (let i = 0; i < sampleCount; i += 1) {
-                    recoveredPcm[i] = view.getInt16(i * 2, true) / 32768;
-                  }
-                  fullPcm = recoveredPcm;
-                }
-              }
-            } catch {
-              // Keep captured PCM if MediaRecorder decoding fails
-            }
-          }
+          const fullPcm = await recoverFullPcm(capturedPcmChunks, rawBlob, generation);
+          if (!fullPcm || generation !== captureGeneration.current) return;
 
-          const fullTelemetry = computePcmTelemetry(fullPcm, 16000);
+          const fullAcoustics = computeFullPcmAcoustics(fullPcm, 16000);
+          recordedAcousticsRef.current = fullAcoustics;
           const fullWavBlob = float32ToPcm16Wav(fullPcm, 16000);
 
           revokeActiveAudioUrl();
@@ -933,25 +1420,30 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
           let recognizedText = '';
           let whisperError: string | undefined;
-          let pauseCount = 0;
-          let silenceRatio = fullTelemetry.silenceRatio;
-          let rmsDb = fullTelemetry.rmsDb;
+          let pauseCount = fullAcoustics.pauseCount;
+          let silenceRatio = fullAcoustics.silenceRatio;
+          let rmsDb = fullAcoustics.rmsDb;
           let durationSec =
-            fullTelemetry.durationSec > 0 ? fullTelemetry.durationSec : durationFallback;
-          let isSilent = fullTelemetry.isSilent;
-          let pitchContour: number[] | undefined;
+            fullAcoustics.durationSec > 0 ? fullAcoustics.durationSec : durationFallback;
+          let isSilent = fullAcoustics.isSilent;
+          let pitchContour: number[] | undefined =
+            fullAcoustics.pitchContour.length > 0 ? fullAcoustics.pitchContour : undefined;
           let wordConfidences: number[] = [];
           let meanConfidence: number | undefined;
 
-          if (fullPcm.length > 0 && !fullTelemetry.isSilent) {
+          if (fullPcm.length > 0 && !fullAcoustics.isSilent) {
             const controller = new AbortController();
             streamAbortControllersRef.current.add(controller);
             const timeoutId = window.setTimeout(() => controller.abort(), 90000);
             try {
+              const upload = pickUploadAudio(fullWavBlob, recordedRawBlobRef.current);
               const form = new FormData();
-              form.append('audio', fullWavBlob, 'take.wav');
+              form.append('audio', upload.blob, upload.filename);
               form.append('language', snapshot.language);
               form.append('target_text', snapshot.targetText);
+              form.append('duration_sec', String(durationSec));
+              form.append('provider', 'local');
+              form.append('client_acoustics_json', JSON.stringify(fullAcoustics));
 
               const res = await fetch('/api/shadowing/transcribe', {
                 method: 'POST',
@@ -959,7 +1451,10 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                 signal: controller.signal,
               });
               if (generation !== captureGeneration.current) return;
-              const data = await res.json().catch(() => ({}));
+              const contentType = res.headers.get('content-type') || '';
+              const data = contentType.includes('application/json')
+                ? await res.json().catch(() => ({}))
+                : {};
               if (generation !== captureGeneration.current) return;
 
               if (!res.ok) {
@@ -972,15 +1467,15 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                 isSilent = Boolean(data.isSilent);
                 durationSec = Number(data.durationSec ?? durationSec);
                 rmsDb = Number(data.rmsDb ?? rmsDb);
-                pauseCount = Number(data.pauseCount ?? 0);
+                pauseCount = Number(data.pauseCount ?? pauseCount);
                 silenceRatio = Number(data.silenceRatio ?? silenceRatio);
                 if (Array.isArray(data.pitchContour) && data.pitchContour.length > 0) {
                   pitchContour = data.pitchContour;
                 }
                 wordConfidences = extractChunkWordConfidences(data);
                 meanConfidence = computeMeanConfidence(wordConfidences);
-                if (data.whisperError) {
-                  whisperError = String(data.whisperError);
+                if (data.whisperError || data.asrError) {
+                  whisperError = String(data.whisperError || data.asrError);
                 }
               }
             } catch (err: any) {
@@ -1056,33 +1551,11 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           if (generation !== captureGeneration.current) return;
         }
 
-        let fullPcm = concatFloat32Arrays(capturedPcmChunks);
-        if (
-          rawBlob.size > 0 &&
-          fullPcm.length / 16000 < Math.max(1.5, recordingSecRef.current * 0.75)
-        ) {
-          try {
-            const recovered = await encodeWav16kMono(rawBlob);
-            if (generation !== captureGeneration.current) return;
-            if (recovered.durationSec > fullPcm.length / 16000) {
-              const buf = await recovered.wavBlob.arrayBuffer();
-              if (generation !== captureGeneration.current) return;
-              if (buf.byteLength > 44) {
-                const view = new DataView(buf, 44);
-                const sampleCount = Math.floor((buf.byteLength - 44) / 2);
-                const recoveredPcm = new Float32Array(sampleCount);
-                for (let i = 0; i < sampleCount; i += 1) {
-                  recoveredPcm[i] = view.getInt16(i * 2, true) / 32768;
-                }
-                fullPcm = recoveredPcm;
-              }
-            }
-          } catch {
-            // Keep captured PCM if MediaRecorder decoding fails
-          }
-        }
+        const fullPcm = await recoverFullPcm(capturedPcmChunks, rawBlob, generation);
+        if (!fullPcm || generation !== captureGeneration.current) return;
 
-        const fullTelemetry = computePcmTelemetry(fullPcm, 16000);
+        const fullAcoustics = computeFullPcmAcoustics(fullPcm, 16000);
+        recordedAcousticsRef.current = fullAcoustics;
         const fullWavBlob = float32ToPcm16Wav(fullPcm, 16000);
 
         revokeActiveAudioUrl();
@@ -1100,13 +1573,13 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           whisperText || webSpeechLiveRef.current.trim()
         );
         const activeRms = streamedMetricsRef.current.activeRmsValues;
-        const reportedRmsDb = !fullTelemetry.isSilent
-          ? fullTelemetry.rmsDb
+        const reportedRmsDb = !fullAcoustics.isSilent
+          ? fullAcoustics.rmsDb
           : activeRms.length > 0
           ? Number((activeRms.reduce((a, b) => a + b, 0) / activeRms.length).toFixed(1))
-          : fullTelemetry.rmsDb;
+          : fullAcoustics.rmsDb;
         const isSilent =
-          fullTelemetry.isSilent && activeRms.length === 0 && recognizedText.length === 0;
+          fullAcoustics.isSilent && activeRms.length === 0 && recognizedText.length === 0;
 
         const streamedConfs = streamedMetricsRef.current.wordConfidences;
         const meanConfidence = computeMeanConfidence(streamedConfs);
@@ -1114,13 +1587,16 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         const preview: TranscribePreviewResult = {
           recognizedText,
           isSilent,
-          durationSec: fullTelemetry.durationSec > 0 ? fullTelemetry.durationSec : durationFallback,
+          durationSec:
+            fullAcoustics.durationSec > 0 ? fullAcoustics.durationSec : durationFallback,
           rmsDb: reportedRmsDb,
-          pauseCount: streamedMetricsRef.current.pauseCount,
-          silenceRatio: fullTelemetry.silenceRatio,
+          pauseCount: Math.max(fullAcoustics.pauseCount, streamedMetricsRef.current.pauseCount),
+          silenceRatio: fullAcoustics.silenceRatio,
           pitchContour:
             streamedMetricsRef.current.pitchContour.length > 0
               ? streamedMetricsRef.current.pitchContour
+              : fullAcoustics.pitchContour.length > 0
+              ? fullAcoustics.pitchContour
               : undefined,
           wordConfidences: streamedConfs.length > 0 ? streamedConfs : undefined,
           meanConfidence,
@@ -1134,6 +1610,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         return;
       }
 
+      // Fallback when ScriptProcessor collected zero PCM frames
       const { wavBlob, durationSec, rmsDb } = await encodeWav16kMono(rawBlob);
       if (generation !== captureGeneration.current) return;
 
@@ -1143,10 +1620,13 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       setRecordedAudioUrl(wavUrl);
       setRecordedWavBlob(wavBlob);
 
+      const upload = pickUploadAudio(wavBlob, recordedRawBlobRef.current);
       const form = new FormData();
-      form.append('audio', wavBlob, 'take.wav');
+      form.append('audio', upload.blob, upload.filename);
       form.append('language', snapshot.language);
       form.append('target_text', snapshot.targetText);
+      form.append('duration_sec', String(durationSec));
+      form.append('provider', 'local');
 
       const res = await fetch('/api/shadowing/transcribe', {
         method: 'POST',
@@ -1155,7 +1635,10 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
       if (generation !== captureGeneration.current) return;
 
-      const data = await res.json();
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? await res.json().catch(() => ({}))
+        : {};
       if (!res.ok) {
         throw new Error(
           typeof data?.detail === 'string'
@@ -1190,12 +1673,72 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     }
   };
 
-  const startMicrophoneCapture = async (explicitSnapshot?: TakeSnapshot): Promise<boolean> => {
+  const prewarmMicrophone = async (
+    generation: number
+  ): Promise<{ stream: MediaStream; audioCtx: AudioContext } | null> => {
+    releasePrewarmedResources();
+    updateSessionState('permission');
+
+    try {
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        throw new Error('Microphone API unavailable in this browser context.');
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      if (generation !== captureGeneration.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return null;
+      }
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      await audioCtx.resume().catch(() => {});
+
+      if (generation !== captureGeneration.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        audioCtx.close().catch(() => {});
+        return null;
+      }
+
+      // Keep mic muted/dormant during model playback so zero YouTube speaker audio is captured
+      stream.getAudioTracks().forEach((track) => {
+        track.enabled = false;
+      });
+
+      prewarmedStreamRef.current = stream;
+      prewarmedAudioCtxRef.current = audioCtx;
+      return { stream, audioCtx };
+    } catch (err: any) {
+      if (generation !== captureGeneration.current) return null;
+      releasePrewarmedResources();
+      updateSessionState('idle');
+      setMicError(
+        err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError'
+          ? 'Microphone access was denied. Please allow microphone permissions in your browser address bar, or run a Demo Take below.'
+          : 'No microphone was detected or audio capture failed. Connect a microphone or run a Demo Take below.'
+      );
+      return null;
+    }
+  };
+
+  const startMicrophoneCapture = async (
+    explicitSnapshot?: TakeSnapshot,
+    prewarmed?: { stream: MediaStream; audioCtx: AudioContext } | null
+  ): Promise<boolean> => {
     setMicError(null);
     setFinalizeError(null);
     setPreviewResult(null);
     setVideoEndedDuringRecording(false);
-    videoEndedAtStartRef.current = videoEndedCount;
+    videoEndedAtStartRef.current = videoEndedCountRef.current;
     onEvaluationError?.(null);
     setRecordingSec(0);
     recordingSecRef.current = 0;
@@ -1212,39 +1755,62 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       simultaneousMaxVideoSecRef.current = null;
     }
 
+    const readyPrewarmed = prewarmed ?? consumePrewarmedResources();
     const generation = ++captureGeneration.current;
-    updateSessionState('permission');
+    if (!readyPrewarmed) {
+      updateSessionState('permission');
+    }
     audioChunksRef.current = [];
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      if (generation !== captureGeneration.current) {
-        stream.getTracks().forEach((track) => track.stop());
-        return false;
-      }
-      streamRef.current = stream;
+      let stream: MediaStream;
+      let audioCtx: AudioContext;
 
-      const AudioCtx =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const audioCtx = new AudioCtx();
-      audioContextRef.current = audioCtx;
-      await audioCtx.resume().catch(() => {});
+      if (readyPrewarmed) {
+        stream = readyPrewarmed.stream;
+        audioCtx = readyPrewarmed.audioCtx;
+        stream.getAudioTracks().forEach((track) => {
+          track.enabled = true;
+        });
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        if (generation !== captureGeneration.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return false;
+        }
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        audioCtx = new AudioCtx();
+        await audioCtx.resume().catch(() => {});
+      }
+
       if (generation !== captureGeneration.current) {
         stream.getTracks().forEach((track) => track.stop());
         audioCtx.close().catch(() => {});
         return false;
       }
+
+      streamRef.current = stream;
+      audioContextRef.current = audioCtx;
       const source = audioCtx.createMediaStreamSource(stream);
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
       source.connect(analyser);
       analyserRef.current = analyser;
+
+      if (snapshot.provider === 'gemini_cloud') {
+        openLiveAsrSocket(snapshot.language, generation);
+      }
 
       if (
         typeof audioCtx.createScriptProcessor === 'function' &&
@@ -1263,8 +1829,20 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           if (downsampled.length === 0) return;
 
           pcmChunksRef.current.push(downsampled);
-          unflushedChunksRef.current.push(downsampled);
-          unflushedSamplesCountRef.current += downsampled.length;
+
+          if (snapshot.provider === 'gemini_cloud') {
+            const ws = liveWsRef.current;
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(float32ToInt16Bytes(downsampled));
+              } catch {
+                // Ignore transient WebSocket frame send errors
+              }
+            }
+          } else {
+            unflushedChunksRef.current.push(downsampled);
+            unflushedSamplesCountRef.current += downsampled.length;
+          }
         };
 
         source.connect(processor);
@@ -1299,10 +1877,12 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
               webSpeechLiveRef.current = cleanRepetitionLoops(
                 (webSpeechFinalRef.current + interim).trim()
               );
-              setLiveRecognizedText(computeCombinedLiveText(snapshot.language));
+              setLiveRecognizedText(
+                computeCombinedLiveText(snapshot.language, snapshot.provider)
+              );
             };
             rec.onerror = () => {
-              // Non-fatal; local Whisper streaming remains primary
+              // Non-fatal; primary ASR remains active
             };
             rec.onend = () => {
               if (
@@ -1364,9 +1944,9 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       return true;
     } catch (err: any) {
       if (generation !== captureGeneration.current) return false;
+      releasePrewarmedResources();
       stopAllCaptureResources();
       updateSessionState('idle');
-      onSetAutoPauseAtSec(null);
       setMicError(
         err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError'
           ? 'Microphone access was denied. Please allow microphone permissions in your browser address bar, or run a Demo Take below.'
@@ -1378,8 +1958,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
   const handleCancelActiveTake = () => {
     captureGeneration.current += 1;
-    onSetAutoPauseAtSec(null);
     setVideoEndedDuringRecording(false);
+    playerHandleRef.current?.cancelSegmentRange({ pauseVideo: true, silent: true });
     playerHandleRef.current?.pause();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
@@ -1389,9 +1969,82 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         // Ignore
       }
     }
+    releasePrewarmedResources();
     stopAllCaptureResources();
     resetStreamingState();
     updateSessionState('idle');
+  };
+
+  const startListenRepeatForSegments = async (practiceSegs: TranscriptSegment[]) => {
+    const validSegs = practiceSegs.length > 0 ? practiceSegs : [activeSegment];
+    if (!validSegs[0]) return;
+
+    const generation = ++captureGeneration.current;
+    playerHandleRef.current?.cancelSegmentRange({ pauseVideo: true, silent: true });
+    releasePrewarmedResources();
+    stopAllCaptureResources();
+    resetStreamingState();
+    setMicError(null);
+    setFinalizeError(null);
+    setPreviewResult(null);
+    setRecordedWavBlob(null);
+    recordedRawBlobRef.current = null;
+    recordedAcousticsRef.current = null;
+    revokeActiveAudioUrl();
+    setRecordedAudioUrl(null);
+    setCapturedSimultaneousSegments(null);
+    setVideoEndedDuringRecording(false);
+    videoEndedAtStartRef.current = videoEndedCountRef.current;
+
+    const sortedSegs = [...validSegs].sort(
+      (a, b) => a.index - b.index || a.startTime - b.startTime
+    );
+    const firstSeg = sortedSegs[0];
+    onAdvanceToSegmentIndex?.(firstSeg.index);
+
+    const snap = createSnapshot(sortedSegs, 'listen_repeat');
+    pendingSnapshotRef.current = snap;
+    setTakeSnapshot(snap);
+
+    // Pre-warm microphone & AudioContext inside the user click gesture so auto-recording starts immediately upon video stop
+    const prewarmed = await prewarmMicrophone(generation);
+    if (!prewarmed || generation !== captureGeneration.current) {
+      return;
+    }
+
+    if (playerHandleRef.current) {
+      onClearLoopSegment();
+      updateSessionState('listening');
+      playerHandleRef.current.playSegmentRange({
+        startSec: snap.startSec,
+        endSec: snap.endSec,
+        onComplete: () => {
+          if (
+            generation !== captureGeneration.current ||
+            sessionStateRef.current !== 'listening'
+          ) {
+            return;
+          }
+          const ready = consumePrewarmedResources();
+          void startMicrophoneCapture(snap, ready);
+        },
+        onCancel: (reason) => {
+          if (
+            generation !== captureGeneration.current ||
+            sessionStateRef.current !== 'listening'
+          ) {
+            return;
+          }
+          if (reason === 'manual_pause' || reason === 'cancelled' || reason === 'error') {
+            releasePrewarmedResources();
+            updateSessionState('idle');
+          }
+        },
+      });
+    } else {
+      const ready = consumePrewarmedResources();
+      await startMicrophoneCapture(snap, ready);
+    }
   };
 
   const handleStartSession = async () => {
@@ -1399,38 +2052,20 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     setFinalizeError(null);
     setPreviewResult(null);
     setRecordedWavBlob(null);
+    recordedRawBlobRef.current = null;
+    recordedAcousticsRef.current = null;
     revokeActiveAudioUrl();
     setRecordedAudioUrl(null);
     setCapturedSimultaneousSegments(null);
     setVideoEndedDuringRecording(false);
-    videoEndedAtStartRef.current = videoEndedCount;
+    videoEndedAtStartRef.current = videoEndedCountRef.current;
 
     if (mode === 'listen_repeat') {
       const practiceSegs = targetSegments.length > 0 ? targetSegments : [activeSegment];
-      const firstSeg = practiceSegs[0];
-      const lastSeg = practiceSegs[practiceSegs.length - 1];
-      onAdvanceToSegmentIndex?.(firstSeg.index);
-
-      const snap = createSnapshot(practiceSegs, 'listen_repeat');
-      pendingSnapshotRef.current = snap;
-      setTakeSnapshot(snap);
-
-      if (playerHandleRef.current) {
-        autoPauseAtStartRef.current = autoPauseTriggerCount;
-        onClearLoopSegment();
-        onSetAutoPauseAtSec(lastSeg.endTime);
-        if (playerHandleRef.current.playRange) {
-          playerHandleRef.current.playRange(firstSeg.startTime, lastSeg.endTime);
-        } else {
-          playerHandleRef.current.seekTo(firstSeg.startTime, true);
-          playerHandleRef.current.play();
-        }
-        updateSessionState('listening');
-      } else {
-        await startMicrophoneCapture(snap);
-      }
+      await startListenRepeatForSegments(practiceSegs);
     } else {
-      onSetAutoPauseAtSec(null);
+      playerHandleRef.current?.cancelSegmentRange({ pauseVideo: false, silent: true });
+      releasePrewarmedResources();
       onClearLoopSegment();
 
       let startAt = activeSegment?.startTime || 0;
@@ -1498,46 +2133,20 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     const nextIdx = lastSeg ? lastSeg.index + 1 : activeSegment.index + 1;
     if (nextIdx >= allSegments.length) return;
 
-    setMicError(null);
-    setFinalizeError(null);
-    setPreviewResult(null);
-    setRecordedWavBlob(null);
-    revokeActiveAudioUrl();
-    setRecordedAudioUrl(null);
-    setCapturedSimultaneousSegments(null);
-    setVideoEndedDuringRecording(false);
-    videoEndedAtStartRef.current = videoEndedCount;
-
     const nextSeg =
       (onAdvanceToSegmentIndex ? onAdvanceToSegmentIndex(nextIdx, true) : null) ||
       allSegments[nextIdx];
     if (!nextSeg) return;
 
-    const snap = createSnapshot([nextSeg], 'listen_repeat');
-    pendingSnapshotRef.current = snap;
-    setTakeSnapshot(snap);
-
-    if (playerHandleRef.current) {
-      autoPauseAtStartRef.current = autoPauseTriggerCount;
-      onClearLoopSegment();
-      onSetAutoPauseAtSec(nextSeg.endTime);
-      if (playerHandleRef.current.playRange) {
-        playerHandleRef.current.playRange(nextSeg.startTime, nextSeg.endTime);
-      } else {
-        playerHandleRef.current.seekTo(nextSeg.startTime, true);
-        playerHandleRef.current.play();
-      }
-      updateSessionState('listening');
-    } else {
-      await startMicrophoneCapture(snap);
-    }
+    await startListenRepeatForSegments([nextSeg]);
   };
 
   const handleRecordImmediately = async () => {
-    onSetAutoPauseAtSec(null);
+    playerHandleRef.current?.cancelSegmentRange({ pauseVideo: true, silent: true });
     playerHandleRef.current?.pause();
-    const snap = createSnapshot(effectiveSegments, mode);
-    await startMicrophoneCapture(snap);
+    const snap = pendingSnapshotRef.current || createSnapshot(effectiveSegments, mode);
+    const ready = consumePrewarmedResources();
+    await startMicrophoneCapture(snap, ready);
   };
 
   const handlePauseOrResumeRecording = () => {
@@ -1554,7 +2163,6 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     } else if (sessionState === 'paused' && recorder.state === 'paused') {
       recorder.resume();
       if (mode === 'simultaneous') {
-        onSetAutoPauseAtSec(null);
         playerHandleRef.current?.play();
       }
       startTimeMsRef.current = Date.now() - recordingSecRef.current * 1000;
@@ -1573,7 +2181,6 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       return;
     }
 
-    onSetAutoPauseAtSec(null);
     const rawCurrentSec = playerHandleRef.current?.getCurrentTime?.() ?? 0;
     const playerDurationSec = playerHandleRef.current?.getDuration?.() ?? 0;
     const stopVideoSec =
@@ -1638,10 +2245,13 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           ? previewResult.durationSec
           : Math.max(1, recordingSecRef.current);
 
+      const upload = pickUploadAudio(recordedWavBlob, recordedRawBlobRef.current);
       const form = new FormData();
-      form.append('audio', recordedWavBlob, 'take.wav');
+      form.append('audio', upload.blob, upload.filename);
       form.append('target_text', takeSnapshot.targetText);
       form.append('language', takeSnapshot.language);
+      form.append('ui_locale', uiLocale);
+      form.append('provider', takeSnapshot.provider);
       form.append('mode', takeSnapshot.mode);
       form.append('video_id', videoId);
       form.append('segment_ids', JSON.stringify(takeSnapshot.segmentIds));
@@ -1651,6 +2261,10 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       form.append('end_sec', String(takeSnapshot.endSec));
       form.append('audio_start_sec', String(takeSnapshot.startSec));
       form.append('audio_end_sec', String(takeSnapshot.endSec));
+      form.append('defer_coaching', 'true');
+      if (recordedAcousticsRef.current) {
+        form.append('client_acoustics_json', JSON.stringify(recordedAcousticsRef.current));
+      }
       if (previewResult?.recognizedText) {
         form.append('recognized_text', previewResult.recognizedText);
       }
@@ -1666,18 +2280,30 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         body: form,
       });
 
-      const data = await res.json();
+      const contentType = res.headers.get('content-type') || '';
+      let data: any = null;
+      if (contentType.includes('application/json')) {
+        data = await res.json();
+      } else {
+        const rawText = await res.text().catch(() => '');
+        throw new Error(describeUnexpectedHtmlResponse(res.status, res.redirected, rawText));
+      }
+
       if (!res.ok) {
         throw new Error(
           typeof data?.detail === 'string'
             ? data.detail
-            : data?.error || 'Shadowing analysis failed.'
+            : data?.error || `Shadowing analysis failed (HTTP ${res.status}).`
         );
       }
 
-      const { dataUrl } = await blobToBase64(recordedWavBlob).catch(() => ({
-        dataUrl: recordedAudioUrl || '',
-      }));
+      let inlineAudioUrl: string | undefined = recordedAudioUrl || undefined;
+      if (recordedWavBlob.size <= INLINE_DATA_URL_MAX_BYTES) {
+        const { dataUrl } = await blobToBase64(recordedWavBlob).catch(() => ({
+          dataUrl: recordedAudioUrl || '',
+        }));
+        inlineAudioUrl = dataUrl || recordedAudioUrl || undefined;
+      }
 
       const report = normalizeReportFromAnalyzeApi(
         data,
@@ -1686,7 +2312,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         videoTitle,
         channel,
         trueDurationSec,
-        dataUrl || recordedAudioUrl || undefined
+        inlineAudioUrl
       );
 
       const snapKey = takeSnapshot.segmentIds.join(',');
@@ -1712,6 +2338,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     setFinalizeError(null);
     setPreviewResult(null);
     setRecordedWavBlob(null);
+    recordedRawBlobRef.current = null;
+    recordedAcousticsRef.current = null;
     revokeActiveAudioUrl();
     setRecordedAudioUrl(null);
     setTakeSnapshot(null);
@@ -1727,6 +2355,11 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     }
     if (triggerRecordAgainRef) {
       triggerRecordAgainRef.current = handleRecordAgain;
+    }
+    if (triggerStartListenRepeatRef) {
+      triggerStartListenRepeatRef.current = (segments: TranscriptSegment[]) => {
+        void startListenRepeatForSegments(segments);
+      };
     }
   });
 
@@ -1755,6 +2388,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         body: JSON.stringify({
           targetText: snap.targetText,
           language: snap.language,
+          uiLocale,
+          provider: snap.provider,
           mode: snap.mode,
           webSpeechTranscript: simulatedSpeech,
           durationSec: Number((snap.targetDurationSec * 1.05).toFixed(1)),
@@ -1807,7 +2442,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
             aria-pressed={mode === 'listen_repeat'}
             disabled={isBusy || isEvaluating}
             onClick={() => {
-              onSetAutoPauseAtSec(null);
+              playerHandleRef.current?.cancelSegmentRange({ pauseVideo: false, silent: true });
+              releasePrewarmedResources();
               setCapturedSimultaneousSegments(null);
               onModeChange('listen_repeat');
               handleRecordAgain();
@@ -1825,7 +2461,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
             aria-pressed={mode === 'simultaneous'}
             disabled={isBusy || isEvaluating}
             onClick={() => {
-              onSetAutoPauseAtSec(null);
+              playerHandleRef.current?.cancelSegmentRange({ pauseVideo: false, silent: true });
+              releasePrewarmedResources();
               onClearLoopSegment();
               setCapturedSimultaneousSegments(null);
               onModeChange('simultaneous');
@@ -1868,7 +2505,9 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
               : `Continuous Scope (${effectiveSegments.length} Segments)`}
           </span>
           <span className="font-mono-tabular">
-            {targetDurationSec.toFixed(1)}s
+            {mode === 'listen_repeat'
+              ? `${formatTimestamp(startSec)} – ${formatTimestamp(endSec)} · ${targetDurationSec.toFixed(1)}s`
+              : `${targetDurationSec.toFixed(1)}s`}
           </span>
         </div>
         <div className="text-sm sm:text-base font-medium text-slate-900 leading-relaxed max-h-28 overflow-y-auto break-words">
@@ -1878,7 +2517,12 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
             ? Boolean(activeSegment.tokens && activeSegment.tokens.length > 0)
             : effectiveSegments.some((s) => s.tokens && s.tokens.length > 0)) ? (
             <span className="inline-flex flex-wrap items-baseline gap-x-0.5">
-              {(mode === 'simultaneous' ? activeSegment.tokens || [] : effectiveSegments.flatMap((s) => s.tokens && s.tokens.length > 0 ? s.tokens : [{ surface: s.text }])).map((tok, i) => {
+              {(mode === 'simultaneous'
+                ? activeSegment.tokens || []
+                : effectiveSegments.flatMap((s) =>
+                    s.tokens && s.tokens.length > 0 ? s.tokens : [{ surface: s.text }]
+                  )
+              ).map((tok, i) => {
                 const useRuby =
                   tok.reading &&
                   tok.reading !== tok.surface &&
@@ -1954,7 +2598,9 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                 <>
                   <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
                   <span>
-                    {pendingTranscribeChunks > 0
+                    {displayProvider === 'gemini_cloud'
+                      ? 'Finalizing 16 kHz WAV & syncing Gemini Live transcript...'
+                      : pendingTranscribeChunks > 0
                       ? `Transcribing remaining audio (${pendingTranscribeChunks} chunk(s) left)...`
                       : 'Encoding 16 kHz WAV & running local Whisper transcription...'}
                   </span>
@@ -1963,7 +2609,11 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                 <>
                   <Mic className="w-4 h-4 text-red-500 animate-pulse" />
                   <span>
-                    {mode === 'simultaneous'
+                    {displayProvider === 'gemini_cloud'
+                      ? mode === 'simultaneous'
+                        ? 'Simultaneously Recording (Gemini Live ASR)'
+                        : 'Recording Your Voice (Gemini Live ASR)'
+                      : mode === 'simultaneous'
                       ? 'Simultaneously Recording (100% local)'
                       : 'Recording Your Voice (100% local)'}
                   </span>
@@ -1977,8 +2627,12 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
           {sessionState === 'listening' && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span className="text-xs text-slate-600">
-                Pauses at {formatTimestamp(pendingSnapshotRef.current?.endSec ?? takeSnapshot?.endSec ?? endSec)}
+              <span className="text-xs text-slate-600 font-mono-tabular">
+                {`Playing ${formatTimestamp(
+                  pendingSnapshotRef.current?.startSec ?? takeSnapshot?.startSec ?? startSec
+                )} – ${formatTimestamp(
+                  pendingSnapshotRef.current?.endSec ?? takeSnapshot?.endSec ?? endSec
+                )} · mic starts automatically when video stops`}
               </span>
               <button
                 type="button"
@@ -2014,12 +2668,23 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                 <div className="p-2.5 bg-slate-50 border border-slate-200/80 rounded-md space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-sky-900">
-                      Live Whisper Recognition
+                      {displayProvider === 'gemini_cloud'
+                        ? 'Live Gemini Recognition (gemini-3.5-transcribe-live)'
+                        : 'Live Whisper Recognition'}
                     </span>
                     {isStreamingChunk && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[11px] font-medium">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        <span>Transcribing chunk...</span>
+                        {displayProvider === 'gemini_cloud' ? (
+                          <>
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                            <span>Streaming 16 kHz PCM</span>
+                          </>
+                        ) : (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Transcribing chunk...</span>
+                          </>
+                        )}
                       </span>
                     )}
                   </div>
@@ -2172,7 +2837,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 };
 
 // ---------------------------------------------------------------------------
-// S05 Full-Width Local Whisper Preview Card (Rendered below .echo-studio)
+// S05 Full-Width Recognized Speech Preview Card (Rendered below .echo-studio)
 // ---------------------------------------------------------------------------
 
 interface RecognizedSpeechPreviewProps {
@@ -2189,6 +2854,7 @@ export const RecognizedSpeechPreview: React.FC<RecognizedSpeechPreviewProps> = (
 }) => {
   const { sessionState, preview, recordedAudioUrl, finalizeError } = state;
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const isCloud = (state.takeSnapshot?.provider || state.provider) === 'gemini_cloud';
 
   if (
     sessionState !== 'recording' &&
@@ -2204,6 +2870,7 @@ export const RecognizedSpeechPreview: React.FC<RecognizedSpeechPreviewProps> = (
   const hasSpeech = Boolean(
     preview && !preview.isSilent && preview.recognizedText.trim().length > 0
   );
+  const asrErrMsg = preview?.asrError || preview?.whisperError;
 
   return (
     <section
@@ -2218,13 +2885,19 @@ export const RecognizedSpeechPreview: React.FC<RecognizedSpeechPreviewProps> = (
         {isLiveSession ? (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium bg-sky-50 text-sky-800 border border-sky-200">
-              {state.isStreamingChunk ? (
+              {isCloud ? (
+                state.isStreamingChunk ? (
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                ) : (
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                )
+              ) : state.isStreamingChunk ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600" />
               ) : (
                 <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
               )}
               <span>
-                Live Streaming · {(state.recordingSec ?? 0).toFixed(1)}s
+                {isCloud ? 'Gemini Live ASR' : 'Live Streaming'} · {(state.recordingSec ?? 0).toFixed(1)}s
               </span>
             </span>
           </div>
@@ -2255,7 +2928,9 @@ export const RecognizedSpeechPreview: React.FC<RecognizedSpeechPreviewProps> = (
       {isLiveSession && (
         <p className="text-sm sm:text-base text-slate-800 leading-relaxed bg-slate-50 border border-slate-200/80 rounded-lg p-4">
           {state.liveRecognizedText?.trim() ||
-            'Listening and transcribing your speech in real time...'}
+            (isCloud
+              ? 'Listening and transcribing your speech in real time with Gemini Live...'
+              : 'Listening and transcribing your speech in real time...')}
         </p>
       )}
 
@@ -2264,7 +2939,9 @@ export const RecognizedSpeechPreview: React.FC<RecognizedSpeechPreviewProps> = (
           <div className="flex items-center gap-2 text-sm text-slate-600">
             <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
             <span>
-              {(state.pendingTranscribeChunks ?? 0) > 0
+              {isCloud
+                ? 'Finalizing your recording and Gemini Live transcript...'
+                : (state.pendingTranscribeChunks ?? 0) > 0
                 ? `Transcribing remaining audio (${state.pendingTranscribeChunks} chunk(s) left)...`
                 : 'Transcribing your recording locally with Whisper Large-v3-Turbo...'}
             </span>
@@ -2292,9 +2969,11 @@ export const RecognizedSpeechPreview: React.FC<RecognizedSpeechPreviewProps> = (
             >
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <span>
-                {preview.whisperError || (!preview.isSilent && preview.rmsDb > -45) || !preview.isSilent
-                  ? preview.whisperError ||
-                    'Audio was recorded clearly, but local Whisper transcription returned empty text — you can still click Analyze Shadowing Result or Record Again.'
+                {asrErrMsg || (!preview.isSilent && preview.rmsDb > -45) || !preview.isSilent
+                  ? asrErrMsg ||
+                    (isCloud
+                      ? 'Audio was recorded clearly, but Gemini speech recognition returned empty text — you can still click Analyze Shadowing Result or Record Again.'
+                      : 'Audio was recorded clearly, but local Whisper transcription returned empty text — you can still click Analyze Shadowing Result or Record Again.')
                   : 'No clear speech detected in recording — please check your microphone or record again.'}
               </span>
             </div>

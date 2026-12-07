@@ -798,12 +798,219 @@ def _myers_opcodes(
     return opcodes
 
 
+def _banded_dp_opcodes(
+    a: list[str],
+    b: list[str],
+) -> list[tuple[str, int, int, int, int]]:
+    """Memory-bounded banded DP alignment along the diagonal ratio for 10-60+ min transcripts."""
+    m, n = len(a), len(b)
+    if m == 0 and n == 0:
+        return []
+    if m == 0:
+        return [("insert", 0, 0, 0, n)]
+    if n == 0:
+        return [("delete", 0, m, 0, 0)]
+
+    inf = 1_000_000_000
+    ratio = n / m if m > 0 else 1.0
+    half_band = min(260, max(80, round(abs(m - n) * 0.25) + 90))
+    width = half_band * 2 + 1
+    dp_flat = array("i", [inf]) * ((m + 1) * width)
+    col_start = array("i", [0]) * (m + 1)
+
+    for i in range(m + 1):
+        center = round(i * ratio)
+        start = max(0, center - half_band)
+        col_start[i] = start
+        end = min(n, start + width - 1)
+        row_off = i * width
+        if i == 0:
+            for j in range(start, end + 1):
+                dp_flat[row_off + (j - start)] = j
+            continue
+        prev_start = col_start[i - 1]
+        prev_row_off = (i - 1) * width
+        a_prev = a[i - 1]
+        for j in range(start, end + 1):
+            idx = row_off + (j - start)
+            if j == 0:
+                dp_flat[idx] = i
+            else:
+                up_off = j - prev_start
+                up = dp_flat[prev_row_off + up_off] if 0 <= up_off < width else inf
+                diag_off = j - 1 - prev_start
+                diag = dp_flat[prev_row_off + diag_off] if 0 <= diag_off < width else inf
+                left_off = j - 1 - start
+                left = dp_flat[row_off + left_off] if 0 <= left_off < width else inf
+                sub_cost = 0 if a_prev == b[j - 1] else 1
+                dp_flat[idx] = min(up + 1, left + 1, diag + sub_cost)
+
+    def get_cell(r: int, c: int) -> int:
+        if r < 0 or c < 0 or r > m or c > n:
+            return inf
+        off = c - col_start[r]
+        if off < 0 or off >= width:
+            return inf
+        return dp_flat[r * width + off]
+
+    edits: list[tuple[str, int, int, int, int]] = []
+    i, j = m, n
+    while i > 0 or j > 0:
+        cur = get_cell(i, j)
+        if cur >= inf:
+            if i > 0 and j > 0:
+                tag = "equal" if a[i - 1] == b[j - 1] else "replace"
+                edits.append((tag, i - 1, i, j - 1, j))
+                i -= 1
+                j -= 1
+            elif i > 0:
+                edits.append(("delete", i - 1, i, j, j))
+                i -= 1
+            else:
+                edits.append(("insert", i, i, j - 1, j))
+                j -= 1
+            continue
+
+        if i > 0 and j > 0 and a[i - 1] == b[j - 1] and cur == get_cell(i - 1, j - 1):
+            edits.append(("equal", i - 1, i, j - 1, j))
+            i -= 1
+            j -= 1
+        elif i > 0 and j > 0 and cur == get_cell(i - 1, j - 1) + 1:
+            edits.append(("replace", i - 1, i, j - 1, j))
+            i -= 1
+            j -= 1
+        elif i > 0 and cur == get_cell(i - 1, j) + 1:
+            edits.append(("delete", i - 1, i, j, j))
+            i -= 1
+        elif j > 0:
+            edits.append(("insert", i, i, j - 1, j))
+            j -= 1
+        else:
+            edits.append(("delete", i - 1, i, j, j))
+            i -= 1
+
+    edits.reverse()
+    opcodes: list[tuple[str, int, int, int, int]] = []
+    idx = 0
+    num_edits = len(edits)
+    while idx < num_edits:
+        tag, i1, i2, j1, j2 = edits[idx]
+        if tag == "equal":
+            end = idx + 1
+            while end < num_edits and edits[end][0] == "equal":
+                i2 = edits[end][2]
+                j2 = edits[end][4]
+                end += 1
+            opcodes.append(("equal", i1, i2, j1, j2))
+            idx = end
+        else:
+            run_i1, run_i2 = i1, i2
+            run_j1, run_j2 = j1, j2
+            end = idx + 1
+            while end < num_edits and edits[end][0] != "equal":
+                run_i2 = max(run_i2, edits[end][2])
+                run_j2 = max(run_j2, edits[end][4])
+                end += 1
+            if run_i1 < run_i2 and run_j1 < run_j2:
+                opcodes.append(("replace", run_i1, run_i2, run_j1, run_j2))
+            elif run_i1 < run_i2:
+                opcodes.append(("delete", run_i1, run_i2, run_j1, run_j2))
+            elif run_j1 < run_j2:
+                opcodes.append(("insert", run_i1, run_i2, run_j1, run_j2))
+            idx = end
+    return opcodes
+
+
+def parse_client_acoustics(
+    raw: Any,
+    fallback_duration_sec: float = 0.0,
+) -> dict[str, Any] | None:
+    """Validates and clamps client-computed DSP acoustics JSON for long-form uploads."""
+    import json
+
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        parsed = raw
+    elif isinstance(raw, str):
+        trimmed = raw.strip()
+        if not trimmed:
+            return None
+        try:
+            parsed = json.loads(trimmed)
+        except Exception:
+            return None
+    else:
+        return None
+
+    if not isinstance(parsed, dict):
+        return None
+
+    def _clamp(val: Any, lo: float, hi: float, fb: float) -> float:
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return fb
+        if not math.isfinite(num):
+            return fb
+        return max(lo, min(hi, num))
+
+    raw_contour = parsed.get("pitchContour")
+    pitch_contour = (
+        [_clamp(v, 0.0, 500.0, 0.0) for v in raw_contour[:120]]
+        if isinstance(raw_contour, list)
+        else []
+    )
+    duration_sec = _clamp(parsed.get("durationSec"), 0.0, 7200.0, fallback_duration_sec)
+    rms_db = _clamp(parsed.get("rmsDb"), -120.0, 0.0, -28.0)
+    raw_silent = parsed.get("isSilent")
+    is_silent = raw_silent if isinstance(raw_silent, bool) else (rms_db < -48.0)
+
+    return {
+        "isValidWav": True,
+        "isSilent": is_silent,
+        "durationSec": duration_sec,
+        "rmsDb": rms_db,
+        "energyDb": _clamp(parsed.get("energyDb", rms_db), -120.0, 0.0, rms_db),
+        "energyDynamicRangeDb": _clamp(parsed.get("energyDynamicRangeDb"), 0.0, 60.0, 12.0),
+        "pauseCount": round(_clamp(parsed.get("pauseCount"), 0.0, 2000.0, 0.0)),
+        "silenceRatio": _clamp(parsed.get("silenceRatio"), 0.0, 1.0, 1.0 if is_silent else 0.25),
+        "voicedFrames": round(
+            _clamp(parsed.get("voicedFrames"), 0.0, 100000.0, 0.0 if is_silent else 25.0)
+        ),
+        "f0StdHz": _clamp(parsed.get("f0StdHz"), 0.0, 200.0, 18.0),
+        "f0StdSt": _clamp(parsed.get("f0StdSt"), 0.0, 24.0, 1.8),
+        "f0MedianHz": _clamp(parsed.get("f0MedianHz"), 0.0, 500.0, 165.0),
+        "f0MeanHz": _clamp(parsed.get("f0MeanHz", parsed.get("f0MedianHz")), 0.0, 500.0, 165.0),
+        "f0RangeHz": _clamp(parsed.get("f0RangeHz"), 0.0, 400.0, 0.0),
+        "pitchContour": pitch_contour,
+        "peakClipRatio": _clamp(parsed.get("peakClipRatio"), 0.0, 1.0, 0.0),
+        "isClipped": bool(parsed.get("isClipped", False)),
+    }
+
+
+def _normalize_locale(raw: Any = "en") -> str:
+    if not isinstance(raw, str):
+        return "en"
+    v = raw.strip()
+    low = v.lower()
+    if v == "ja" or low.startswith("ja"):
+        return "ja"
+    if v in ("zh-Hant", "zh-TW", "zh-HK") or low in ("zh-hant", "zh-tw", "zh-hk"):
+        return "zh-Hant"
+    if v in ("zh-Hans", "zh-CN", "zh-SG") or low in ("zh-hans", "zh-cn", "zh-sg"):
+        return "zh-Hans"
+    return "en"
+
+
 def compute_deterministic_word_diff(
     target_text: str,
     spoken_text: str,
     language: str,
+    ui_locale: str = "en",
 ) -> dict[str, Any]:
     """Computes language-aware alignment with function-word weights, self-repairs, and FL multipliers."""
+    locale = _normalize_locale(ui_locale)
     target_tokens = [
         t for t in tokenize_sentence(target_text, language)
         if not PUNCT_TOKEN_RE.match(t["surface"])
@@ -820,10 +1027,15 @@ def compute_deterministic_word_diff(
         for idx, t in enumerate(target_tokens)
     ]
 
-    matcher = difflib.SequenceMatcher(None, t_norms, s_norms, autojunk=False)
-    opcodes = _myers_opcodes(t_norms, s_norms)
-    if opcodes is None:
-        opcodes = matcher.get_opcodes()
+    if len(t_norms) * len(s_norms) > 250_000:
+        opcodes = _myers_opcodes(t_norms, s_norms)
+        if opcodes is None:
+            opcodes = _banded_dp_opcodes(t_norms, s_norms)
+    else:
+        matcher = difflib.SequenceMatcher(None, t_norms, s_norms, autojunk=False)
+        opcodes = _myers_opcodes(t_norms, s_norms)
+        if opcodes is None:
+            opcodes = matcher.get_opcodes()
     diff_items: list[dict[str, Any]] = []
     word_analysis: list[dict[str, Any]] = []
     priority_candidates: list[dict[str, Any]] = []
@@ -845,28 +1057,35 @@ def compute_deterministic_word_diff(
         is_content = w_i >= 1.0
         omissions += 1
         error_units += 1.0 * w_i
+        surf = t_tok["surface"]
+        omitted_msg = {
+            "en": "Not detected in spoken recording.",
+            "ja": f"お手本の「{surf}」が音声から検出されませんでした。",
+            "zh-Hant": f"漏唸了原文中的「{surf}」。",
+            "zh-Hans": f"漏读了原文中的「{surf}」。",
+        }[locale]
         item = {
-            "word": t_tok["surface"],
+            "word": surf,
             "reading": t_tok.get("reading"),
             "status": "omitted",
-            "explanation": "Not detected in spoken recording.",
+            "explanation": omitted_msg,
         }
         diff_items.append(item)
         word_analysis.append(
             {
-                "word": t_tok["surface"],
+                "word": surf,
                 "reading": t_tok.get("reading"),
                 "status": "missing",
-                "explanation": "Not detected in spoken recording.",
+                "explanation": omitted_msg,
             }
         )
         priority_candidates.append(
             {
-                "word": t_tok["surface"],
-                "expectedWord": t_tok["surface"],
+                "word": surf,
+                "expectedWord": surf,
                 "reading": t_tok.get("reading"),
                 "status": "omitted",
-                "explanation": "Not detected in spoken recording.",
+                "explanation": omitted_msg,
                 "priority": round(w_i * (1.25 if is_content else 1.0), 3),
                 "isContentWord": is_content,
                 "onsetMismatch": False,
@@ -878,37 +1097,50 @@ def compute_deterministic_word_diff(
     def _add_extra_spoken(s_tok: dict[str, Any], s_norm: str, adj_norms: list[str]) -> None:
         nonlocal insertions, repair_count, unrelated_insertions, error_units
         insertions += 1
+        surf = s_tok["surface"]
         if _is_self_repair(s_norm, adj_norms):
             repair_count += 1
+            repair_msg = {
+                "en": "Self-correction / false start (no accuracy penalty).",
+                "ja": "自然な言い直しです（減点なし）。",
+                "zh-Hant": "自然的自我修正（不扣分）。",
+                "zh-Hans": "自然的自我修正（不扣分）。",
+            }[locale]
             diff_items.append(
                 {
-                    "word": s_tok["surface"],
+                    "word": surf,
                     "status": "self_repair",
-                    "explanation": "Self-correction / false start (no accuracy penalty).",
+                    "explanation": repair_msg,
                 }
             )
             word_analysis.append(
                 {
-                    "word": s_tok["surface"],
+                    "word": surf,
                     "status": "self_repair",
-                    "explanation": "Self-correction / false start (no accuracy penalty).",
+                    "explanation": repair_msg,
                 }
             )
         else:
             unrelated_insertions += 1
             error_units += 0.5
+            extra_msg = {
+                "en": "Extra word spoken.",
+                "ja": f"余分な語「{surf}」が含まれています。",
+                "zh-Hant": f"多唸了「{surf}」。",
+                "zh-Hans": f"多读了「{surf}」。",
+            }[locale]
             diff_items.append(
                 {
-                    "word": s_tok["surface"],
+                    "word": surf,
                     "status": "inserted",
-                    "explanation": "Extra word spoken.",
+                    "explanation": extra_msg,
                 }
             )
             word_analysis.append(
                 {
-                    "word": s_tok["surface"],
+                    "word": surf,
                     "status": "inserted",
-                    "explanation": "Extra word spoken.",
+                    "explanation": extra_msg,
                 }
             )
 
@@ -977,7 +1209,12 @@ def compute_deterministic_word_diff(
                     weighted_penalty = min(1.0, 0.15 * intel_mult)
                     weighted_phonetic_credit_sum += max(0.0, 1.0 - weighted_penalty)
                     error_units += 0.15 * w_i
-                    explanation = "Close phonetic match (possible STT homophone)."
+                    explanation = {
+                        "en": "Close phonetic match (possible STT homophone).",
+                        "ja": f"近い発音（「{s_tok['surface']}」と「{t_tok['surface']}」）。語尾や子音をはっきり発音しましょう。",
+                        "zh-Hant": f"發音相近（「{s_tok['surface']}」與「{t_tok['surface']}」），可再確認字音清晰度。",
+                        "zh-Hans": f"发音相近（「{s_tok['surface']}」与「{t_tok['surface']}」），可再确认字音清晰度。",
+                    }[locale]
                     priority_val = round(0.2 * w_i * intel_mult, 3)
                 else:
                     status = "substituted"
@@ -988,7 +1225,12 @@ def compute_deterministic_word_diff(
                     weighted_penalty = min(1.0, (1.0 - base_credit) * intel_mult)
                     weighted_phonetic_credit_sum += max(0.0, 1.0 - weighted_penalty)
                     error_units += (1.0 - 0.45 * sim) * w_i
-                    explanation = f"Heard '{s_tok['surface']}' instead of '{t_tok['surface']}'."
+                    explanation = {
+                        "en": f"Heard '{s_tok['surface']}' instead of '{t_tok['surface']}'.",
+                        "ja": f"「{t_tok['surface']}」の箇所が「{s_tok['surface']}」と認識されました。",
+                        "zh-Hant": f"原本應為「{t_tok['surface']}」，辨識為「{s_tok['surface']}」。",
+                        "zh-Hans": f"原本应为「{t_tok['surface']}」，识别为「{s_tok['surface']}」。",
+                    }[locale]
                     priority_val = round(w_i * intel_mult * max(0.35, 1.0 - sim), 3)
 
                 diff_items.append(
@@ -1310,18 +1552,38 @@ def build_hard_gate_result(
     acoustics: dict[str, Any],
     reason: str,
     status: str = "no_speech",
+    ui_locale: str = "en",
 ) -> dict[str, Any]:
     """Constructs a strict 0-score report when audio fails hard gates (R01/R02/R03/R11)."""
+    locale = _normalize_locale(ui_locale)
     target_tokens = [
         t for t in tokenize_sentence(target_text, language)
         if not PUNCT_TOKEN_RE.match(t["surface"])
     ]
+    no_speech_tok_msg = {
+        "en": "No valid speech detected in recording.",
+        "ja": "録音から有効な発話が検出されませんでした。",
+        "zh-Hant": "錄音中未偵測到有效語音。",
+        "zh-Hans": "录音中未检测到有效语音。",
+    }[locale]
+    tip_msg = {
+        "en": "Ensure your microphone is active and speak clearly near the mic for at least 1 second.",
+        "ja": "マイクが有効になっているか確認し、マイクの近くで1秒以上はっきり発音してください。",
+        "zh-Hant": "請確認麥克風已開啟，並靠近麥克風清楚朗讀至少 1 秒以上。",
+        "zh-Hans": "请确认麦克风已开启，并靠近麦克风清楚朗读至少 1 秒以上。",
+    }[locale]
+    check_mic_msg = {
+        "en": "Check your microphone input level and try recording the phrase again.",
+        "ja": "マイクの入力レベルを確認し、もう一度フレーズを録音してください。",
+        "zh-Hant": "請確認麥克風收音音量並重新錄製此句。",
+        "zh-Hans": "请确认麦克风收音音量并重新录制此句。",
+    }[locale]
     word_diff = [
         {
             "word": tok["surface"],
             "reading": tok.get("reading"),
             "status": "omitted",
-            "explanation": "No valid speech detected in recording.",
+            "explanation": no_speech_tok_msg,
         }
         for tok in target_tokens
     ]
@@ -1330,7 +1592,7 @@ def build_hard_gate_result(
             "word": tok["surface"],
             "reading": tok.get("reading"),
             "status": "missing",
-            "explanation": "No valid speech detected in recording.",
+            "explanation": no_speech_tok_msg,
         }
         for tok in target_tokens
     ]
@@ -1345,6 +1607,7 @@ def build_hard_gate_result(
         "status": status,
         "assessmentStatus": status,
         "hardGateTriggered": True,
+        "uiLocale": locale,
         "isValidWav": bool(acoustics.get("isValidWav", False)),
         "isSilent": bool(acoustics.get("isSilent", True)),
         "targetText": target_text,
@@ -1399,16 +1662,10 @@ def build_hard_gate_result(
         "wordAnalysis": word_analysis,
         "scoreExplanation": reason,
         "feedback": reason,
-        "intonationTips": [
-            "Ensure your microphone is active and speak clearly near the mic for at least 1 second."
-        ],
-        "actionableImprovements": [
-            "Check your microphone input level and try recording the phrase again."
-        ],
+        "intonationTips": [tip_msg],
+        "actionableImprovements": [check_mic_msg],
         "pronunciationFeedback": [],
-        "improvementSuggestions": [
-            "Check your microphone input level and try recording the phrase again."
-        ],
+        "improvementSuggestions": [check_mic_msg],
         "recommendedRetryText": target_text,
     }
 
@@ -1424,11 +1681,58 @@ def evaluate_acoustics_and_alignment(
     ref_comparison: dict[str, Any] | None = None,
     simulated_take: bool = False,
     mode: str | None = None,
+    ui_locale: str = "en",
 ) -> dict[str, Any]:
     """Computes deterministic weighted shadowing scores and enforces hard gates (R01-R07, R11)."""
+    locale = _normalize_locale(ui_locale)
     clean_recognized = (recognized_text or "").strip()
     eff_duration = float(acoustics.get("durationSec") or duration_sec or 0.0)
     min_duration_sec = get_min_duration_sec(target_text, language)
+
+    hg_copy = {
+        "en": {
+            "invalid": acoustics.get("error") or "Invalid or corrupt WAV audio payload.",
+            "silent": "No clear speech detected in recording (audio is silent or below noise floor).",
+            "short": (
+                f"Recording too short ({eff_duration:.2f}s < {min_duration_sec:.2f}s minimum) "
+                "for reliable evaluation."
+            ),
+            "no_voiced": "Insufficient voiced speech frames detected (possible noise-only capture).",
+            "no_words": "No spoken words recognized in recording.",
+            "boh": (
+                f"Filtered likely ASR non-speech hallucination ('{clean_recognized}') "
+                "with zero target word overlap."
+            ),
+            "low_overlap": "Filtered low-overlap speech transcript over mostly silent recording.",
+        },
+        "ja": {
+            "invalid": acoustics.get("error") or "録音データを正常な音声形式としてデコードできませんでした。",
+            "silent": "録音から明瞭な音声が検出されませんでした（無音またはマイク音量が低すぎます）。",
+            "short": f"録音が短すぎます（{eff_duration:.2f}秒 < 最小{min_duration_sec:.2f}秒）。最後まで発話してください。",
+            "no_voiced": "十分な有声音フレームが検出されませんでした（環境雑音のみの可能性）。",
+            "no_words": "認識できる発話内容が取得できませんでした。マイクに近づいてお試しください。",
+            "boh": f"無関係な音声認識ノイズ（「{clean_recognized}」）が検出されました。静かな環境でお試しください。",
+            "low_overlap": "無音区間の多い録音でターゲット語彙との一致が見られませんでした。",
+        },
+        "zh-Hant": {
+            "invalid": acoustics.get("error") or "錄音檔案無法正常解碼為有效的音訊格式，請重新錄製。",
+            "silent": "錄音中未偵測到清晰人聲（音訊過靜或低於麥克風收音門檻）。",
+            "short": f"錄音時間過短（{eff_duration:.2f} 秒 < 最低 {min_duration_sec:.2f} 秒），請完整唸完目標句後再試。",
+            "no_voiced": "未偵測到足夠的濁音聲帶振動訊號（可能僅錄到環境雜音）。",
+            "no_words": "未擷取到可辨識的語音內容，請靠近麥克風重新朗讀。",
+            "boh": f"背景噪音觸發了非目標語音雜訊（「{clean_recognized}」），請在較安靜的環境重試。",
+            "low_overlap": "在多數靜音的錄音中未偵測到與原文相符的詞彙。",
+        },
+        "zh-Hans": {
+            "invalid": acoustics.get("error") or "录音文件无法正常解码为有效的音频格式，请重新录制。",
+            "silent": "录音中未检测到清晰人声（音频过静或低于麦克风收音阈值）。",
+            "short": f"录音时间过短（{eff_duration:.2f} 秒 < 最低 {min_duration_sec:.2f} 秒），请完整读完目标句后再试。",
+            "no_voiced": "未检测到足够的浊音人声信号（可能仅录到环境噪音）。",
+            "no_words": "未捕获到可识别的语音内容，请靠近麦克风重新朗读。",
+            "boh": f"背景噪音触发了非目标语音杂音（「{clean_recognized}」），请在较安静的环境中重试。",
+            "low_overlap": "在多数静音的录音中未检测到与原文相符的词汇。",
+        },
+    }[locale]
 
     if not simulated_take:
         if not acoustics.get("isValidWav", True):
@@ -1439,8 +1743,9 @@ def evaluate_acoustics_and_alignment(
                 duration_sec=0.0,
                 target_duration_sec=target_duration_sec,
                 acoustics=acoustics,
-                reason=acoustics.get("error") or "Invalid or corrupt WAV audio payload.",
+                reason=hg_copy["invalid"],
                 status="decode_error",
+                ui_locale=locale,
             )
         if acoustics.get("isSilent", True):
             return build_hard_gate_result(
@@ -1450,8 +1755,9 @@ def evaluate_acoustics_and_alignment(
                 duration_sec=eff_duration,
                 target_duration_sec=target_duration_sec,
                 acoustics=acoustics,
-                reason="No clear speech detected in recording (audio is silent or below noise floor).",
+                reason=hg_copy["silent"],
                 status="no_speech",
+                ui_locale=locale,
             )
         if eff_duration < min_duration_sec:
             return build_hard_gate_result(
@@ -1461,11 +1767,9 @@ def evaluate_acoustics_and_alignment(
                 duration_sec=eff_duration,
                 target_duration_sec=target_duration_sec,
                 acoustics=acoustics,
-                reason=(
-                    f"Recording too short ({eff_duration:.2f}s < {min_duration_sec:.2f}s minimum) "
-                    "for reliable evaluation."
-                ),
+                reason=hg_copy["short"],
                 status="too_short",
+                ui_locale=locale,
             )
         if int(acoustics.get("voicedFrames", 0)) < 5:
             return build_hard_gate_result(
@@ -1475,8 +1779,9 @@ def evaluate_acoustics_and_alignment(
                 duration_sec=eff_duration,
                 target_duration_sec=target_duration_sec,
                 acoustics=acoustics,
-                reason="Insufficient voiced speech frames detected (possible noise-only capture).",
+                reason=hg_copy["no_voiced"],
                 status="no_speech",
+                ui_locale=locale,
             )
 
     if not clean_recognized:
@@ -1487,8 +1792,9 @@ def evaluate_acoustics_and_alignment(
             duration_sec=eff_duration,
             target_duration_sec=target_duration_sec,
             acoustics=acoustics,
-            reason="No spoken words recognized in recording.",
+            reason=hg_copy["no_words"],
             status="no_speech",
+            ui_locale=locale,
         )
 
     # Whisper Bag-of-Hallucinations (BoH) filter
@@ -1515,14 +1821,14 @@ def evaluate_acoustics_and_alignment(
                 duration_sec=eff_duration,
                 target_duration_sec=target_duration_sec,
                 acoustics=acoustics,
-                reason=(
-                    f"Filtered likely ASR non-speech hallucination ('{clean_recognized}') "
-                    "with zero target word overlap."
-                ),
+                reason=hg_copy["boh"],
                 status="hallucination_filtered",
+                ui_locale=locale,
             )
 
-    diff_info = compute_deterministic_word_diff(target_text, clean_recognized, language)
+    diff_info = compute_deterministic_word_diff(
+        target_text, clean_recognized, language, ui_locale=locale
+    )
     silence_ratio = float(acoustics.get("silenceRatio", 0.2))
     if (
         not simulated_take
@@ -1537,8 +1843,9 @@ def evaluate_acoustics_and_alignment(
             duration_sec=eff_duration,
             target_duration_sec=target_duration_sec,
             acoustics=acoustics,
-            reason="Filtered low-overlap speech transcript over mostly silent recording.",
+            reason=hg_copy["low_overlap"],
             status="hallucination_filtered",
+            ui_locale=locale,
         )
 
     accuracy_score = float(diff_info["contentAccuracyEstimate"])
@@ -1692,6 +1999,7 @@ def evaluate_acoustics_and_alignment(
         "status": "ok",
         "assessmentStatus": "scored",
         "hardGateTriggered": False,
+        "uiLocale": locale,
         "isDemo": simulated_take,
         "isValidWav": bool(acoustics.get("isValidWav", True)),
         "isSilent": False,

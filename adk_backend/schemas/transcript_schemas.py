@@ -23,13 +23,21 @@ class WordToken(BaseModel):
     meaningHint: str | None = None
 
 
+class KeyVocabItem(BaseModel):
+    term: str
+    reading: str | None = None
+    meaning: str
+
+
 class TranscriptSegment(BaseModel):
     id: str
     index: int
     startTime: float
     endTime: float
     text: str
+    furigana: str | None = None
     translation: str | None = None
+    keyVocab: list[KeyVocabItem] | None = None
     tokens: list[WordToken] | None = None
 
 
@@ -67,4 +75,6 @@ class RetokenizeResponse(BaseModel):
 class FetchTranscriptRequest(BaseModel):
     urlOrId: str = Field(min_length=1, max_length=512)
     preferredLanguage: LanguageCode | None = None
+    thinkingLevel: Literal["medium", "high"] | None = None
+    provider: Literal["local", "gemini_cloud"] | None = None
     stream: bool = True

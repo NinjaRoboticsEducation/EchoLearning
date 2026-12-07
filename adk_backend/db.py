@@ -9,20 +9,32 @@ import os
 import re
 import sqlite3
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
-from .config import get_audio_dir, get_db_path
+from .config import DEFAULT_YOUTUBE_THINKING_LEVEL, get_audio_dir, get_db_path
 
 SAFE_ID_REGEX = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+
+AUDIO_EXT_TO_MIME: dict[str, str] = {
+    ".wav": "audio/wav",
+    ".webm": "audio/webm",
+    ".mp4": "audio/mp4",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".mp3": "audio/mpeg",
+}
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "tailscale_enabled": True,
     "mcp_http_enabled": True,
     "mcp_stdio_enabled": True,
     "active_model_id": "qwen3.5-9b-q6_k",
+    "ai_provider": "local",
+    "youtube_thinking_level": DEFAULT_YOUTUBE_THINKING_LEVEL,
 }
 
 SETTINGS_KEY_ALIASES: dict[str, str] = {
@@ -35,6 +47,10 @@ SETTINGS_KEY_ALIASES: dict[str, str] = {
     "active_model_id": "active_model_id",
     "activeModelId": "active_model_id",
     "activeProfileId": "active_model_id",
+    "ai_provider": "ai_provider",
+    "aiProvider": "ai_provider",
+    "youtube_thinking_level": "youtube_thinking_level",
+    "youtubeThinkingLevel": "youtube_thinking_level",
 }
 
 
@@ -57,7 +73,9 @@ def _ext_for_mime(mime_type: str | None) -> str:
         return ".webm"
     if "ogg" in mt:
         return ".ogg"
-    if "mp4" in mt or "m4a" in mt:
+    if "mp4" in mt:
+        return ".mp4"
+    if "m4a" in mt:
         return ".m4a"
     if "mpeg" in mt or "mp3" in mt:
         return ".mp3"
@@ -120,7 +138,9 @@ def init_db(db_path: Path | None = None) -> Path:
                 start_time REAL NOT NULL DEFAULT 0.0,
                 end_time REAL NOT NULL DEFAULT 0.0,
                 text TEXT NOT NULL,
+                furigana TEXT,
                 translation TEXT,
+                key_vocab_json TEXT,
                 tokens_json TEXT,
                 PRIMARY KEY (video_id, id),
                 FOREIGN KEY (video_id) REFERENCES materials(video_id) ON DELETE CASCADE
@@ -173,10 +193,29 @@ def init_db(db_path: Path | None = None) -> Path:
                 recording_id TEXT,
                 is_demo INTEGER NOT NULL DEFAULT 0,
                 report_json TEXT NOT NULL,
+                audio_coaching_json TEXT,
                 FOREIGN KEY (recording_id) REFERENCES practice_recordings(id) ON DELETE SET NULL
             );
             CREATE INDEX IF NOT EXISTS idx_history_created
                 ON history_reports(created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS dictionary_cache (
+                cache_key TEXT PRIMARY KEY,
+                language TEXT NOT NULL,
+                word TEXT NOT NULL,
+                sentence_hash TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS tts_cache (
+                cache_key TEXT PRIMARY KEY,
+                language TEXT NOT NULL,
+                text TEXT NOT NULL,
+                mime_type TEXT NOT NULL DEFAULT 'audio/wav',
+                audio_base64 TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
 
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
@@ -203,6 +242,23 @@ def init_db(db_path: Path | None = None) -> Path:
             );
             """
         )
+        # Idempotent migrations for existing SQLite databases
+        seg_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(material_segments)").fetchall()
+        }
+        if "furigana" not in seg_cols:
+            conn.execute("ALTER TABLE material_segments ADD COLUMN furigana TEXT")
+        if "key_vocab_json" not in seg_cols:
+            conn.execute("ALTER TABLE material_segments ADD COLUMN key_vocab_json TEXT")
+
+        hist_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(history_reports)").fetchall()
+        }
+        if "audio_coaching_json" not in hist_cols:
+            conn.execute("ALTER TABLE history_reports ADD COLUMN audio_coaching_json TEXT")
+
         now = _utc_now()
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
@@ -228,8 +284,15 @@ def _row_to_segment(row: sqlite3.Row) -> dict[str, Any]:
         "endTime": float(row["end_time"]),
         "text": row["text"],
     }
+    row_keys = row.keys()
+    if "furigana" in row_keys and row["furigana"]:
+        seg["furigana"] = row["furigana"]
     if row["translation"] is not None:
         seg["translation"] = row["translation"]
+    if "key_vocab_json" in row_keys and row["key_vocab_json"]:
+        key_vocab = _safe_json_loads(row["key_vocab_json"], None)
+        if key_vocab is not None:
+            seg["keyVocab"] = key_vocab
     tokens = _safe_json_loads(row["tokens_json"], None)
     if tokens is not None:
         seg["tokens"] = tokens
@@ -331,17 +394,37 @@ def save_material(material_dict: dict[str, Any]) -> dict[str, Any]:
             start_time = float(seg.get("startTime") or 0.0)
             end_time = float(seg.get("endTime") or start_time)
             text = str(seg.get("text") or "")
+            furigana = seg.get("furigana")
+            furigana_val = str(furigana) if isinstance(furigana, str) and furigana else None
             translation = seg.get("translation")
+            key_vocab = seg.get("keyVocab")
+            key_vocab_json = (
+                json.dumps(key_vocab, ensure_ascii=False)
+                if isinstance(key_vocab, list)
+                else None
+            )
             tokens = seg.get("tokens")
             tokens_json = json.dumps(tokens, ensure_ascii=False) if tokens is not None else None
             conn.execute(
                 """
                 INSERT INTO material_segments (
-                    id, video_id, seg_index, start_time, end_time, text, translation, tokens_json
+                    id, video_id, seg_index, start_time, end_time,
+                    text, furigana, translation, key_vocab_json, tokens_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (seg_id, video_id, seg_index, start_time, end_time, text, translation, tokens_json),
+                (
+                    seg_id,
+                    video_id,
+                    seg_index,
+                    start_time,
+                    end_time,
+                    text,
+                    furigana_val,
+                    translation,
+                    key_vocab_json,
+                    tokens_json,
+                ),
             )
 
     saved = get_material(video_id)
@@ -658,6 +741,10 @@ def _row_to_report(row: sqlite3.Row) -> dict[str, Any]:
     if row["recording_id"]:
         data["recordingId"] = row["recording_id"]
         data["audioUrl"] = f"/api/audio/{row['recording_id']}"
+    if "audio_coaching_json" in row.keys() and row["audio_coaching_json"] and not data.get("audioCoaching"):
+        parsed_coaching = _safe_json_loads(row["audio_coaching_json"], None)
+        if parsed_coaching is not None:
+            data["audioCoaching"] = parsed_coaching
     data.pop("audioDataUrl", None)
     data["isDemo"] = bool(row["is_demo"])
     return data
@@ -751,13 +838,20 @@ def save_history_report(
             payload["recordingId"] = recording_id
             payload["audioUrl"] = f"/api/audio/{recording_id}"
 
+        audio_coaching = payload.get("audioCoaching")
+        audio_coaching_json = (
+            json.dumps(audio_coaching, ensure_ascii=False)
+            if isinstance(audio_coaching, dict)
+            else None
+        )
+
         conn.execute(
             """
             INSERT INTO history_reports (
                 id, video_id, video_title, language, mode, created_at,
-                overall_score, recording_id, is_demo, report_json
+                overall_score, recording_id, is_demo, report_json, audio_coaching_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 video_id = excluded.video_id,
                 video_title = excluded.video_title,
@@ -766,7 +860,8 @@ def save_history_report(
                 overall_score = excluded.overall_score,
                 recording_id = COALESCE(excluded.recording_id, history_reports.recording_id),
                 is_demo = excluded.is_demo,
-                report_json = excluded.report_json
+                report_json = excluded.report_json,
+                audio_coaching_json = COALESCE(excluded.audio_coaching_json, history_reports.audio_coaching_json)
             """,
             (
                 report_id,
@@ -779,11 +874,79 @@ def save_history_report(
                 recording_id,
                 1 if is_demo else 0,
                 json.dumps(payload, ensure_ascii=False),
+                audio_coaching_json,
             ),
         )
         row = conn.execute("SELECT * FROM history_reports WHERE id = ?", (report_id,)).fetchone()
         assert row is not None
         return _row_to_report(row)
+
+
+def update_history_report_coaching(
+    report_id: str,
+    merged_report: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Updates an existing history report with Phase 2 coaching fields."""
+    if not report_id:
+        return None
+    init_db()
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM history_reports WHERE id = ?",
+            (report_id,),
+        ).fetchone()
+        if not row:
+            return None
+
+        existing = _safe_json_loads(row["report_json"], {})
+        if not isinstance(existing, dict):
+            existing = {}
+
+        updated = dict(existing)
+        for key in (
+            "uiLocale",
+            "coachingStatus",
+            "coachingTier",
+            "coachingSource",
+            "coachingError",
+            "analysisMethod",
+            "audioCoaching",
+            "phoneme_issues",
+            "rhythm_and_intonation_notes",
+            "top_2_actionable_drills",
+            "encouragement",
+            "pronunciationFeedback",
+            "intonationTips",
+            "improvementSuggestions",
+            "actionableImprovements",
+            "feedback",
+            "scoreExplanation",
+            "recommendedRetryText",
+        ):
+            if key in merged_report and merged_report[key] is not None:
+                updated[key] = merged_report[key]
+            elif key == "coachingError" and "coachingError" in merged_report:
+                updated.pop("coachingError", None)
+
+        audio_coaching = updated.get("audioCoaching")
+        audio_coaching_json = (
+            json.dumps(audio_coaching, ensure_ascii=False)
+            if isinstance(audio_coaching, dict)
+            else row["audio_coaching_json"]
+        )
+        conn.execute(
+            """
+            UPDATE history_reports
+            SET report_json = ?, audio_coaching_json = ?
+            WHERE id = ?
+            """,
+            (json.dumps(updated, ensure_ascii=False), audio_coaching_json, report_id),
+        )
+        refreshed = conn.execute(
+            "SELECT * FROM history_reports WHERE id = ?",
+            (report_id,),
+        ).fetchone()
+        return _row_to_report(refreshed) if refreshed else None
 
 
 def list_history_reports() -> list[dict[str, Any]]:
@@ -862,23 +1025,150 @@ def clear_history_reports() -> int:
     return deleted_count
 
 
+def get_recording_info(recording_id: str) -> dict[str, str] | None:
+    """Returns {'filePath': str, 'mimeType': str} for a validated recording across supported formats."""
+    if not recording_id or not SAFE_ID_REGEX.match(recording_id):
+        return None
+    init_db()
+    audio_dir = get_audio_dir().resolve()
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT file_path, mime_type FROM practice_recordings WHERE id = ?",
+            (recording_id,),
+        ).fetchone()
+        if row:
+            candidate = (audio_dir / row["file_path"]).resolve()
+            if candidate.is_relative_to(audio_dir) and candidate.is_file():
+                raw_mime = str(row["mime_type"] or "").strip().lower()
+                if raw_mime == "audio/m4a":
+                    raw_mime = "audio/mp4"
+                mime = raw_mime or AUDIO_EXT_TO_MIME.get(candidate.suffix.lower(), "audio/wav")
+                return {"filePath": str(candidate), "mimeType": mime}
+
+    for ext in (".wav", ".webm", ".mp4", ".m4a", ".ogg", ".mp3"):
+        candidate = (audio_dir / f"{recording_id}{ext}").resolve()
+        if candidate.is_relative_to(audio_dir) and candidate.is_file():
+            return {
+                "filePath": str(candidate),
+                "mimeType": AUDIO_EXT_TO_MIME.get(ext, "audio/wav"),
+            }
+    return None
+
+
 def get_recording_path(recording_id: str) -> Path | None:
     """Returns the validated local audio file path for a recording ID."""
-    if not recording_id or not SAFE_ID_REGEX.match(recording_id):
+    info = get_recording_info(recording_id)
+    return Path(info["filePath"]) if info else None
+
+
+# ---------------------------------------------------------------------------
+# Persistent Dictionary & TTS Caches
+# ---------------------------------------------------------------------------
+
+
+def get_cached_dictionary(cache_key: str) -> dict[str, Any] | None:
+    """Returns a cached non-degraded dictionary entry by cache key."""
+    if not cache_key:
         return None
     init_db()
     with db_session() as conn:
         row = conn.execute(
-            "SELECT file_path FROM practice_recordings WHERE id = ?",
-            (recording_id,),
+            "SELECT result_json FROM dictionary_cache WHERE cache_key = ?",
+            (cache_key,),
         ).fetchone()
         if not row:
             return None
-        audio_dir = get_audio_dir().resolve()
-        candidate = (audio_dir / row["file_path"]).resolve()
-        if not candidate.is_relative_to(audio_dir) or not candidate.is_file():
+        parsed = _safe_json_loads(row["result_json"], None)
+        if (
+            isinstance(parsed, dict)
+            and parsed.get("isDegraded") is not True
+            and parsed.get("source") != "offline_fallback"
+        ):
+            return parsed
+        return None
+
+
+def set_cached_dictionary(
+    cache_key: str,
+    language: str,
+    word: str,
+    sentence_hash: str,
+    result: dict[str, Any],
+) -> None:
+    """Stores a non-degraded dictionary entry in SQLite dictionary_cache."""
+    if (
+        not cache_key
+        or not isinstance(result, dict)
+        or result.get("isDegraded") is True
+        or result.get("source") == "offline_fallback"
+    ):
+        return
+    init_db()
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO dictionary_cache (
+                cache_key, language, word, sentence_hash, result_json, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                result_json = excluded.result_json,
+                created_at = excluded.created_at
+            """,
+            (
+                cache_key,
+                language,
+                word,
+                sentence_hash,
+                json.dumps(result, ensure_ascii=False),
+                _utc_now(),
+            ),
+        )
+
+
+def get_cached_tts(cache_key: str) -> dict[str, str] | None:
+    """Returns cached TTS audioBase64 + mimeType by cache key."""
+    if not cache_key:
+        return None
+    init_db()
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT audio_base64, mime_type FROM tts_cache WHERE cache_key = ?",
+            (cache_key,),
+        ).fetchone()
+        if not row or not row["audio_base64"]:
             return None
-        return candidate
+        return {
+            "audioBase64": str(row["audio_base64"]),
+            "mimeType": str(row["mime_type"] or "audio/wav"),
+        }
+
+
+def set_cached_tts(
+    cache_key: str,
+    language: str,
+    text: str,
+    audio_base64: str,
+    mime_type: str = "audio/wav",
+) -> None:
+    """Stores synthesized TTS audio in SQLite tts_cache."""
+    if not cache_key or not audio_base64:
+        return
+    init_db()
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO tts_cache (
+                cache_key, language, text, mime_type, audio_base64, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                audio_base64 = excluded.audio_base64,
+                mime_type = excluded.mime_type,
+                created_at = excluded.created_at
+            """,
+            (cache_key, language, text, mime_type, audio_base64, _utc_now()),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -908,6 +1198,10 @@ def update_settings(patch_dict: dict[str, Any]) -> dict[str, Any]:
                 continue
             if canonical in ("tailscale_enabled", "mcp_http_enabled", "mcp_stdio_enabled"):
                 value = bool(value)
+            elif canonical == "ai_provider":
+                value = "gemini_cloud" if str(value).strip() == "gemini_cloud" else "local"
+            elif canonical == "youtube_thinking_level":
+                value = "high" if str(value).strip().lower() == "high" else "medium"
             else:
                 value = str(value)
             conn.execute(

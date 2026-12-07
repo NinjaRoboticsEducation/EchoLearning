@@ -320,8 +320,14 @@ rt {
   border: 1px solid var(--echo-border);
 }
 
+.echo-app dialog:modal {
+  overscroll-behavior: contain;
+}
+
 .echo-app dialog::backdrop {
   background: rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .echo-app dialog p {

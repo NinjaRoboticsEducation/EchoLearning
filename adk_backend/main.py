@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -17,6 +17,8 @@ from .config import (
     PROJECT_ROOT,
     TEMP_AUDIO_DIR,
     WHISPER_SERVER_URL,
+    get_gemini_models_config,
+    is_gemini_configured,
 )
 from .mcp_server import mcp as mcp_server
 from .routes.dictionary_routes import router as dictionary_router
@@ -25,6 +27,7 @@ from .routes.shadowing_routes import router as shadowing_router
 from .routes.storage_routes import router as storage_router
 from .routes.transcript_routes import router as transcript_router
 from .routes.tts_routes import router as tts_router
+from .services.live_asr import handle_live_asr_websocket
 
 logger = logging.getLogger(__name__)
 
@@ -105,10 +108,14 @@ async def enhanced_health_check():
     sqlite_ready = False
     active_model = LLAMA_MODEL_NAME
 
+    active_provider = "local"
     try:
         db.init_db()
         settings = db.get_settings()
         active_model = str(settings.get("active_model_id") or LLAMA_MODEL_NAME)
+        active_provider = (
+            "gemini_cloud" if settings.get("ai_provider") == "gemini_cloud" else "local"
+        )
         sqlite_ready = True
     except Exception as exc:
         logger.warning("SQLite health probe warning: %s", exc)
@@ -134,6 +141,9 @@ async def enhanced_health_check():
         "ready": ready,
         "framework": "Google ADK 2.x",
         "activeModel": active_model,
+        "activeProvider": active_provider,
+        "geminiConfigured": is_gemini_configured(),
+        "geminiModels": get_gemini_models_config(),
         "sqliteReady": sqlite_ready,
         "mcpReady": True,
         "whisperReady": whisper_ready,
@@ -146,6 +156,24 @@ async def enhanced_health_check():
             "mcp": "ok",
         },
     }
+
+
+@app.websocket("/api/shadowing/live")
+async def shadowing_live_asr_ws(websocket: WebSocket):
+    """WebSocket Live ASR endpoint bridging 16 kHz PCM16 to Gemini Live API."""
+    client_host = (websocket.client.host if websocket.client else "127.0.0.1").strip().lower()
+    forwarded_for = websocket.headers.get("x-forwarded-for", "")
+    forwarded_ip = forwarded_for.split(",")[0].strip().lower() if forwarded_for else ""
+    host_name = _extract_host_name(websocket.headers.get("host", ""))
+    is_remote = (
+        client_host not in LOCAL_CLIENT_HOSTS
+        or bool(forwarded_ip and forwarded_ip not in LOCAL_CLIENT_HOSTS)
+        or bool(host_name and host_name not in LOCAL_HOST_HEADERS)
+    )
+    if is_remote and not db.get_settings().get("tailscale_enabled", True):
+        await websocket.close(code=1008, reason="Tailscale remote access is disabled.")
+        return
+    await handle_live_asr_websocket(websocket)
 
 
 @app.get("/mcp")

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
-import mimetypes
 import os
 import platform
 import shutil
@@ -21,7 +20,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import db
 from ..config import (
@@ -33,7 +32,12 @@ from ..config import (
     PIDS_DIR,
     PROJECT_ROOT,
     WHISPER_SERVER_URL,
+    clear_gemini_api_key,
     get_data_dir,
+    get_gemini_key_status,
+    get_gemini_models_config,
+    is_gemini_configured,
+    save_gemini_api_key,
 )
 from ..schemas.transcript_schemas import SegmentUpdateRequest
 from ..tools.tokenizer_tools import tokenize_sentence
@@ -120,6 +124,18 @@ class SystemSettingsPatch(BaseModel):
     mcpStdioEnabled: bool | None = None
     active_model_id: str | None = None
     activeModelId: str | None = None
+    ai_provider: str | None = None
+    aiProvider: str | None = None
+    youtube_thinking_level: str | None = None
+    youtubeThinkingLevel: str | None = None
+
+
+class GeminiKeySaveRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    apiKey: str = Field(..., min_length=1, max_length=512)
+    activateCloud: bool = False
+    validateKey: bool = Field(default=False, alias="validate")
 
 
 def _detect_hardware() -> dict[str, Any]:
@@ -415,6 +431,13 @@ async def build_system_status() -> dict[str, Any]:
         if ts.get("running") and ts.get("ip") and ts.get("enabled")
         else "127.0.0.1"
     )
+    key_status = get_gemini_key_status()
+    active_provider = (
+        "gemini_cloud" if settings.get("ai_provider") == "gemini_cloud" else "local"
+    )
+    thinking_level = (
+        "high" if settings.get("youtube_thinking_level") == "high" else "medium"
+    )
 
     return {
         "llamaReady": llama_ready,
@@ -422,6 +445,12 @@ async def build_system_status() -> dict[str, Any]:
         "sqliteReady": True,
         "activeModel": active_label,
         "activeModelId": active_id,
+        "activeProvider": active_provider,
+        "geminiConfigured": bool(key_status["configured"]),
+        "geminiKeyMask": key_status["mask"],
+        "geminiKeySource": key_status["source"],
+        "youtubeThinkingLevel": thinking_level,
+        "geminiModels": get_gemini_models_config(),
         "tailscale": ts,
         "mcp": {
             "stdioEnabled": bool(settings.get("mcp_stdio_enabled", True)),
@@ -599,11 +628,10 @@ async def api_clear_history():
 async def api_get_audio_recording(recording_id: str):
     if not db.SAFE_ID_REGEX.match(recording_id):
         raise HTTPException(status_code=400, detail="Invalid recording ID.")
-    audio_path = db.get_recording_path(recording_id)
-    if not audio_path:
+    info = db.get_recording_info(recording_id)
+    if not info:
         raise HTTPException(status_code=404, detail="Audio recording not found.")
-    media_type, _ = mimetypes.guess_type(str(audio_path))
-    return FileResponse(path=str(audio_path), media_type=media_type or "audio/wav")
+    return FileResponse(path=info["filePath"], media_type=info["mimeType"])
 
 
 # ---------------------------------------------------------------------------
@@ -692,6 +720,96 @@ async def api_get_system_settings():
 async def api_update_system_settings(req: SystemSettingsPatch):
     patch = req.model_dump(exclude_none=True)
     db.update_settings(patch)
+    return await build_system_status()
+
+
+LOCAL_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+LOCAL_HOST_HEADERS = {"127.0.0.1", "::1", "[::1]", "localhost", "testserver", ""}
+
+
+def _extract_host_only(raw_host: str) -> str:
+    host = (raw_host or "").strip().lower()
+    if not host:
+        return ""
+    if host.startswith("["):
+        bracket_end = host.find("]")
+        return host[: bracket_end + 1] if bracket_end != -1 else host
+    if host.count(":") == 1:
+        return host.split(":", 1)[0]
+    return host
+
+
+def _require_localhost_for_key_mutation(request: Request) -> None:
+    """Blocks non-loopback / Tailscale / proxied requests from mutating Gemini API keys."""
+    client_host = (request.client.host if request.client else "127.0.0.1").strip().lower()
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    forwarded_ip = forwarded_for.split(",")[0].strip().lower() if forwarded_for else ""
+    host_name = _extract_host_only(request.headers.get("host", ""))
+    origin = request.headers.get("origin", "").strip()
+    origin_host = (urlparse(origin).hostname or "").strip().lower() if origin else ""
+
+    if (
+        client_host not in LOCAL_LOOPBACK_HOSTS
+        or (forwarded_ip and forwarded_ip not in LOCAL_LOOPBACK_HOSTS)
+        or (host_name and host_name not in LOCAL_HOST_HEADERS)
+        or (origin_host and origin_host not in {"127.0.0.1", "localhost", "::1"})
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Gemini API key changes are restricted to localhost requests.",
+        )
+
+
+@router.post("/system/gemini-key")
+async def api_save_gemini_key(req: GeminiKeySaveRequest, request: Request):
+    """Validates and saves a Gemini API key locally with 0600 permissions (localhost-only)."""
+    _require_localhost_for_key_mutation(request)
+    clean_key = (req.apiKey or "").strip()
+    if not clean_key or not clean_key.isascii() or any(ch.isspace() for ch in clean_key) or not (20 <= len(clean_key) <= 256):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid Gemini API key format (expected 20-256 non-whitespace ASCII characters).",
+        )
+
+    if req.validateKey:
+        try:
+            from google import genai
+            from google.genai import types
+
+            def _check_key() -> None:
+                client = genai.Client(
+                    api_key=clean_key,
+                    http_options=types.HttpOptions(headers={"User-Agent": "aistudio-build"}),
+                )
+                next(iter(client.models.list()), None)
+
+            await asyncio.to_thread(_check_key)
+        except Exception as exc:
+            msg = str(exc)
+            status_code = 403 if ("403" in msg or "401" in msg or "API_KEY_INVALID" in msg) else 400
+            raise HTTPException(
+                status_code=status_code,
+                detail="Gemini API key validation failed. Please verify your key.",
+            ) from exc
+
+    try:
+        save_gemini_api_key(clean_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if req.activateCloud:
+        db.update_settings({"ai_provider": "gemini_cloud"})
+
+    return await build_system_status()
+
+
+@router.delete("/system/gemini-key")
+async def api_delete_gemini_key(request: Request):
+    """Clears the saved local Gemini API key (localhost-only)."""
+    _require_localhost_for_key_mutation(request)
+    clear_gemini_api_key()
+    if not is_gemini_configured():
+        db.update_settings({"ai_provider": "local"})
     return await build_system_status()
 
 

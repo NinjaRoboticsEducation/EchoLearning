@@ -9,11 +9,29 @@ DiffTokenStatus = Literal[
     "omitted",
     "substituted",
     "inserted",
+    "added",
     "self_repair",
     "stt_uncertain",
     "missing",
 ]
 SeverityLevel = Literal["high", "medium", "low"]
+CoachingStatus = Literal["pending", "complete", "failed"]
+CoachingTier = Literal["native_audio", "telemetry", "local_llm"]
+
+
+class AudioPhonemeIssue(BaseModel):
+    word: str
+    phoneme_or_mora: str = ""
+    observed_issue: str = ""
+    how_to_fix: str = ""
+    severity: SeverityLevel = "medium"
+
+
+class AudioCoachingFeedback(BaseModel):
+    phoneme_issues: list[AudioPhonemeIssue] = Field(default_factory=list)
+    rhythm_and_intonation_notes: list[str] = Field(default_factory=list)
+    top_2_actionable_drills: list[str] = Field(default_factory=list)
+    encouragement: str = ""
 
 
 class DiffToken(BaseModel):
@@ -81,6 +99,18 @@ class ShadowingAssessmentReport(BaseModel):
     energyDb: float | None = None
     speechRateWpm: float | None = None
     recordingId: str | None = None
+    audioUrl: str | None = None
+    uiLocale: str | None = None
+    coachingStatus: CoachingStatus | None = None
+    coachingTier: CoachingTier | None = None
+    coachingSource: str | None = None
+    coachingError: str | None = None
+    analysisMethod: str | None = None
+    audioCoaching: AudioCoachingFeedback | None = None
+    phoneme_issues: list[AudioPhonemeIssue] | None = None
+    rhythm_and_intonation_notes: list[str] | None = None
+    top_2_actionable_drills: list[str] | None = None
+    encouragement: str | None = None
     dimensions: AssessmentDimensions = Field(default_factory=AssessmentDimensions)
     metrics: AssessmentMetrics | None = None
     speechRateValue: float = 120.0
@@ -116,3 +146,15 @@ class ShadowingEvaluateRequest(BaseModel):
     webSpeechTranscript: str | None = None
     durationSec: float = Field(default=6.0, gt=0, le=600)
     targetDurationSec: float = Field(default=6.0, gt=0, le=3600)
+    uiLocale: str | None = None
+
+
+class ShadowingCoachRequest(BaseModel):
+    report: dict[str, Any]
+    uiLocale: str | None = None
+    ui_locale: str | None = None
+    language: LanguageCode | None = None
+    mode: ShadowingMode | None = None
+    durationSec: float | None = None
+    recordingId: str | None = None
+    provider: Literal["local", "gemini_cloud"] | None = None

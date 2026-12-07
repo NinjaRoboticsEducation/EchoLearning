@@ -1,5 +1,7 @@
 import base64
 
+from fastapi.testclient import TestClient
+
 from adk_backend.agents.transcript_agent import (
     merge_caption_lines_into_complete_segments,
 )
@@ -7,7 +9,6 @@ from adk_backend.main import app
 from adk_backend.routes.transcript_routes import (
     extract_youtube_id,
 )
-from fastapi.testclient import TestClient
 
 client = TestClient(app)
 

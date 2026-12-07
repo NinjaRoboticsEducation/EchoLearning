@@ -1,5 +1,9 @@
 export type LanguageCode = 'en' | 'ja';
 
+export type AiProvider = 'local' | 'gemini_cloud';
+
+export type ThinkingLevel = 'medium' | 'high';
+
 export type UiLocale = 'en' | 'ja' | 'zh-Hant' | 'zh-Hans';
 
 export type CaptionSourceType =
@@ -20,13 +24,21 @@ export interface WordToken {
   meaningHint?: string; // Brief contextual gloss
 }
 
+export interface KeyVocabItem {
+  term: string;
+  reading?: string;
+  meaning: string;
+}
+
 export interface TranscriptSegment {
   id: string;
   index: number;
   startTime: number; // Seconds
   endTime: number;   // Seconds
   text: string;
+  furigana?: string;
   translation?: string;
+  keyVocab?: KeyVocabItem[];
   tokens?: WordToken[];
 }
 
@@ -86,11 +98,27 @@ export interface UninstallStatusInfo {
   };
 }
 
+export interface GeminiModelsConfig {
+  youtube: string;
+  liveAsr: string;
+  transcribe?: string;
+  coaching: string;
+  dictionary: string;
+  tts?: string;
+}
+
 export interface SystemStatus {
   llamaReady: boolean;
   whisperReady: boolean;
   sqliteReady?: boolean;
   activeModel: string;
+  activeProvider?: AiProvider;
+  geminiConfigured?: boolean;
+  geminiKeyMask?: string | null;
+  geminiKeySource?: 'saved' | 'env' | 'none';
+  youtubeThinkingLevel?: ThinkingLevel;
+  geminiModels?: GeminiModelsConfig;
+  models?: GeminiModelsConfig;
   tailscale: {
     installed: boolean;
     running: boolean;
@@ -116,6 +144,7 @@ export interface DictionaryLookupResult {
   word: string;
   lemma: string;
   language: LanguageCode;
+  uiLocale?: UiLocale;
   reading: string;       // Hiragana for JA, or phonetic spelling for EN
   romaji?: string;       // Romaji for JA
   ipa?: string;          // IPA for EN (or phonetic JA)
@@ -130,6 +159,8 @@ export interface DictionaryLookupResult {
   isDegraded?: boolean;
   source?: 'adk_agent' | 'online_fallback' | 'offline_fallback' | string;
   modelProfileId?: string;
+  cached?: boolean;
+  rateLimitedNotice?: string;
 }
 
 export type DictionaryEntry = DictionaryLookupResult;
@@ -159,6 +190,21 @@ export interface PhonemeFeedbackItem {
   severity: 'high' | 'medium' | 'low';
 }
 
+export interface AudioPhonemeIssue {
+  word: string;
+  phoneme_or_mora: string;
+  observed_issue: string;
+  how_to_fix: string;
+  severity: 'high' | 'medium' | 'low';
+}
+
+export interface AudioCoachingFeedback {
+  phoneme_issues: AudioPhonemeIssue[];
+  rhythm_and_intonation_notes: string[];
+  top_2_actionable_drills: string[];
+  encouragement: string;
+}
+
 export type ShadowingMode = 'listen_repeat' | 'simultaneous';
 
 export interface TranscribeWordConfidence {
@@ -178,6 +224,7 @@ export interface TranscribePreviewResult {
   wordConfidences?: Array<TranscribeWordConfidence | number>;
   meanConfidence?: number | null;
   whisperError?: string;
+  asrError?: string;
   chunkCount?: number;
 }
 
@@ -195,6 +242,7 @@ export interface ShadowingAssessmentReport {
   videoTitle: string;
   channel?: string;
   language: LanguageCode;
+  uiLocale?: UiLocale;
   segmentIds: string[];
   mode: ShadowingMode;
   createdAt: string;
@@ -235,6 +283,15 @@ export interface ShadowingAssessmentReport {
   pronunciationFeedback: PhonemeFeedbackItem[];
   improvementSuggestions: string[];
   recommendedRetryText?: string;
+  audioCoaching?: AudioCoachingFeedback;
+  phoneme_issues?: AudioPhonemeIssue[];
+  rhythm_and_intonation_notes?: string[];
+  top_2_actionable_drills?: string[];
+  encouragement?: string;
+  coachingSource?: string;
+  coachingStatus?: 'pending' | 'loading' | 'complete' | 'failed';
+  coachingTier?: 'native_audio' | 'telemetry' | 'local_llm';
+  coachingError?: string;
   audioDataUrl?: string;
   audioUrl?: string;
   recordingId?: string;

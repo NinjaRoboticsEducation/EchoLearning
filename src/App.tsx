@@ -3,16 +3,24 @@ import {
   Check,
   Copy,
   FolderOpen,
+  KeyRound,
   Loader2,
   Power,
   RefreshCw,
   Server,
   ShieldCheck,
+  Sparkles,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import logoImg from './assets/logo.png';
 import { extractYouTubeId } from './utils/youtube';
 import {
+  applyContinuousSegmentSelection,
+  resolveContinuousSelection,
+} from './utils/segmentSelection';
+import {
+  AiProvider,
   DictionaryLookupResult,
   DiffToken,
   LanguageCode,
@@ -22,7 +30,9 @@ import {
   ShadowingAssessmentReport,
   ShadowingMode,
   SystemStatus,
+  ThinkingLevel,
   TranscriptSegment,
+  UiLocale,
   VideoMaterial,
   WordToken,
 } from './types';
@@ -59,6 +69,7 @@ import {
   ShadowingStudio,
 } from './components/ShadowingStudio';
 import { PerformanceReport } from './components/PerformanceReport';
+import { GeminiApiKeyModal } from './components/GeminiApiKeyModal';
 import {
   SessionHistoryView,
   VocabularyVaultView,
@@ -82,18 +93,55 @@ const uiCopy = {
     '输入 YouTube 链接',
   ],
   homeDesc: [
-    'Paste any English or Japanese YouTube video link below and click Generate Learning Transcript. EchoLearning prepares synchronized transcripts, Japanese Furigana, and 100% local AI shadowing coaching.',
-    '英語または日本語の YouTube 動画リンクを貼り付けて、シャドーイング用の同期字幕・振り仮名・ローカル AI 発音コーチングを作成します。',
-    '貼上英文或日文 YouTube 影片連結，即可建立同步逐字稿、日文振り仮名與 100% 本地 AI 跟讀教練。',
-    '粘贴英文或日文 YouTube 视频链接，即可生成同步字幕、日文假名注音与 100% 本地 AI 跟读教练。',
+    'Paste any English or Japanese YouTube video link below and click Generate Learning Transcript. Run 100% locally with Qwen3.5 & Whisper, or switch to Gemini Cloud Models anytime.',
+    '英語または日本語の YouTube 動画リンクを貼り付けて、同期字幕・振り仮名・AI 発音コーチングを作成します。ローカル AI（Qwen3.5 + Whisper）または Gemini Cloud をいつでも切り替えられます。',
+    '貼上英文或日文 YouTube 影片連結，即可建立同步逐字稿、日文振り仮名與 AI 跟讀教練。支援 100% 本地 AI（Qwen3.5 + Whisper）或隨時切換至 Gemini Cloud 模型。',
+    '粘贴英文或日文 YouTube 视频链接，即可生成同步字幕、日文假名注音与 AI 跟读教练。支持 100% 本地 AI（Qwen3.5 + Whisper）或随时切换至 Gemini Cloud 模型。',
   ],
   urlLabel: ['YouTube link', 'YouTube リンク', 'YouTube 連結', 'YouTube 链接'],
-  modelLabel: [
+  providerLabel: [
     'Model Selection:',
     'モデル選択:',
     '模型選擇:',
     '模型选择:',
   ],
+  providerLocalOption: [
+    'Local AI Models (Qwen3.5 + Whisper)',
+    'ローカル AI モデル (Qwen3.5 + Whisper)',
+    '本地 AI 模型 (Qwen3.5 + Whisper)',
+    '本地 AI 模型 (Qwen3.5 + Whisper)',
+  ],
+  providerCloudOption: [
+    'Gemini Cloud Models',
+    'Gemini Cloud モデル',
+    'Gemini Cloud 雲端模型',
+    'Gemini Cloud 云端模型',
+  ],
+  localModelLabel: [
+    'Local LLM:',
+    'ローカル LLM:',
+    '本地 LLM:',
+    '本地 LLM:',
+  ],
+  thinkingLabel: [
+    'Analysis Depth:',
+    '解析レベル:',
+    '分析深度:',
+    '分析深度:',
+  ],
+  thinkingMedium: [
+    'Standard (gemini-4-hydrogen · Medium)',
+    '標準 (gemini-4-hydrogen · Medium)',
+    '標準 (gemini-4-hydrogen · Medium)',
+    '标准 (gemini-4-hydrogen · Medium)',
+  ],
+  thinkingHigh: [
+    'Deep Japanese / Complex Audio (High)',
+    '高精度・複雑な音声向け (High)',
+    '深度日語 / 複雜音訊 (High)',
+    '深度日语 / 复杂音频 (High)',
+  ],
+  manageKeyBtn: ['API Key', 'API キー', 'API 金鑰', 'API 密钥'],
   generateBtn: [
     'Generate Learning Transcript',
     '練習用字幕を作成',
@@ -146,6 +194,12 @@ const uiCopy = {
     '私有連線與 MCP 代理',
     '私有连接与 MCP 代理',
   ],
+  aiProvidersTitle: [
+    'AI Providers & Models (Local + Gemini Cloud)',
+    'AI プロバイダーとモデル設定（ローカル + Gemini Cloud）',
+    'AI 引擎與模型設定（本地 + Gemini Cloud）',
+    'AI 引擎与模型设置（本地 + Gemini Cloud）',
+  ],
 };
 
 const locales = ['en', 'ja', 'zh-Hant', 'zh-Hans'] as const;
@@ -166,7 +220,7 @@ export default function App() {
   const backupGeneration = useRef(0);
 
   const [activeTab, setTab] = useState<ActiveTab>(tabFromHash);
-  const [locale, setLocale] = useState<string>(() => {
+  const [locale, setLocale] = useState<UiLocale>(() => {
     try {
       return locales.find((value) => value === localStorage.getItem('echo_ui_locale')) ?? 'en';
     } catch {
@@ -204,13 +258,15 @@ export default function App() {
     loadPracticeHistory()
   );
 
-  // Models & System Status
+  // Local Models, Dual-Mode Provider & System Status
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [activeModelId, setActiveModelId] = useState<string>('');
   const [isSwitchingModel, setIsSwitchingModel] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
 
+  const [youtubeThinkingLevel, setYoutubeThinkingLevel] = useState<ThinkingLevel>('medium');
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
+  const [showGeminiKeyModal, setShowGeminiKeyModal] = useState(false);
   const [isUpdatingSettings, setIsUpdatingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [activeSnippetTab, setActiveSnippetTab] = useState<SnippetClient>('claude');
@@ -232,13 +288,12 @@ export default function App() {
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [activeSegmentIndex, setActiveSegmentIndex] = useState(0);
   const [selectedSegmentIds, setSelectedSegmentIds] = useState<string[]>([]);
+  const selectionAnchorIndexRef = useRef<number>(0);
   const [loopSegment, setLoopSegment] = useState<{
     id: string;
     startTime: number;
     endTime: number;
   } | null>(null);
-  const [autoPauseAtSec, setAutoPauseAtSec] = useState<number | null>(null);
-  const [autoPauseTriggerCount, setAutoPauseTriggerCount] = useState(0);
   const [videoEndedCount, setVideoEndedCount] = useState(0);
 
   // Transcript Reader Preferences
@@ -272,6 +327,11 @@ export default function App() {
   });
   const triggerAnalyzeRef = useRef<(() => void) | null>(null);
   const triggerRecordAgainRef = useRef<(() => void) | null>(null);
+  const triggerStartListenRepeatRef = useRef<
+    ((segments: TranscriptSegment[]) => void) | null
+  >(null);
+  const coachingReqSeqRef = useRef(0);
+  const coachingAbortRef = useRef<AbortController | null>(null);
 
   // Shutdown Dialog & Stopped State
   const [showShutdownConfirm, setShowShutdownConfirm] = useState(false);
@@ -280,6 +340,9 @@ export default function App() {
   const [shutdownError, setShutdownError] = useState<string | null>(null);
 
   const reportSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const activeProvider: AiProvider =
+    systemStatus?.activeProvider === 'gemini_cloud' ? 'gemini_cloud' : 'local';
 
   const loadModels = useCallback(async () => {
     try {
@@ -305,6 +368,9 @@ export default function App() {
       if (!res.ok) return;
       const data = (await res.json()) as SystemStatus;
       setSystemStatus(data);
+      if (data.youtubeThinkingLevel === 'medium' || data.youtubeThinkingLevel === 'high') {
+        setYoutubeThinkingLevel(data.youtubeThinkingLevel);
+      }
     } catch {
       // Ignore transient offline errors
     }
@@ -356,11 +422,12 @@ export default function App() {
   }, [currentTime, currentVideo, activeSegmentIndex]);
 
   const handleLoadVideoMaterial = (video: VideoMaterial) => {
+    playerHandleRef.current?.cancelSegmentRange({ pauseVideo: false, silent: true });
     setCurrentVideo(video);
     setCurrentTime(0);
     setActiveSegmentIndex(0);
+    selectionAnchorIndexRef.current = 0;
     setLoopSegment(null);
-    setAutoPauseAtSec(null);
     setSelectedSegmentIds(
       shadowingMode === 'simultaneous'
         ? video.segments.map((s) => s.id)
@@ -418,22 +485,61 @@ export default function App() {
     }
   };
 
+  const handleProviderSelectionChange = async (nextProvider: AiProvider) => {
+    if (nextProvider === 'gemini_cloud') {
+      void loadSystemStatus();
+      setShowGeminiKeyModal(true);
+      return;
+    }
+    if (activeProvider === 'local') return;
+    await handleToggleSetting({ ai_provider: 'local' });
+  };
+
+  const handleThinkingLevelChange = async (nextLevel: ThinkingLevel) => {
+    setYoutubeThinkingLevel(nextLevel);
+    try {
+      const res = await fetch('/api/system/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ youtube_thinking_level: nextLevel }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as SystemStatus;
+        setSystemStatus(data);
+      }
+    } catch {
+      // Non-fatal; selected value is still sent per request
+    }
+  };
+
   const handleModeChange = (nextMode: ShadowingMode) => {
     setShadowingMode(nextMode);
-    setAutoPauseAtSec(null);
+    playerHandleRef.current?.cancelSegmentRange({ pauseVideo: false, silent: true });
     if (nextMode === 'simultaneous') {
       setLoopSegment(null);
       if (currentVideo && currentVideo.segments.length > 0) {
         setSelectedSegmentIds(currentVideo.segments.map((s) => s.id));
+        selectionAnchorIndexRef.current = 0;
         setActiveSegmentIndex(0);
         setCurrentTime(0);
         playerHandleRef.current?.pause();
         playerHandleRef.current?.seekTo(0, true);
       }
     } else if (currentVideo && currentVideo.segments.length > 0) {
-      const currentSeg =
-        currentVideo.segments[activeSegmentIndex] || currentVideo.segments[0];
-      setSelectedSegmentIds([currentSeg.id]);
+      const isAtVideoEnd =
+        currentVideo.segments.length > 1 &&
+        activeSegmentIndex >= currentVideo.segments.length - 1;
+      const targetSeg = isAtVideoEnd
+        ? currentVideo.segments[0]
+        : currentVideo.segments[activeSegmentIndex] || currentVideo.segments[0];
+      if (isAtVideoEnd) {
+        setActiveSegmentIndex(0);
+        setCurrentTime(0);
+        playerHandleRef.current?.pause();
+        playerHandleRef.current?.seekTo(0, true);
+      }
+      selectionAnchorIndexRef.current = targetSeg.index;
+      setSelectedSegmentIds([targetSeg.id]);
     }
   };
 
@@ -450,7 +556,11 @@ export default function App() {
     }
 
     setIsLoadingTranscript(true);
-    setTranscriptProgressMsg('Fetching YouTube video metadata & captions...');
+    setTranscriptProgressMsg(
+      activeProvider === 'gemini_cloud'
+        ? 'Checking SQLite cache & preparing Gemini YouTube analysis...'
+        : 'Fetching YouTube video metadata & captions...'
+    );
     setTranscriptProgressPct(18);
 
     try {
@@ -460,6 +570,8 @@ export default function App() {
         body: JSON.stringify({
           urlOrId: extractedId,
           preferredLanguage: preferredFetchLang,
+          thinkingLevel: youtubeThinkingLevel,
+          provider: activeProvider,
           stream: true,
         }),
       });
@@ -573,7 +685,6 @@ export default function App() {
         while (true) {
           const { value, done } = await reader.read();
           if (done) {
-            // Flush trailing non-newline-terminated NDJSON event (C03)
             const tail = buffer + decoder.decode();
             if (tail.trim()) {
               await processNdjsonLine(tail);
@@ -591,6 +702,11 @@ export default function App() {
           throw new Error('The transcript stream ended before completion. Try again.');
         }
       } else {
+        if (!contentType.includes('application/json')) {
+          throw new Error(
+            'The server returned an unexpected response while starting up. Please refresh and try again.'
+          );
+        }
         const data = await response.json();
         if (!data.video) {
           throw new Error(data.error || 'Could not generate video transcript.');
@@ -680,15 +796,18 @@ export default function App() {
     void persistTranscript(updatedVideo);
     setSelectedSegmentIds((prev) => {
       const remaining = prev.filter((id) => id !== segmentId);
-      return remaining.length > 0 ? remaining : [nextSegments[0].id];
+      const normalized = resolveContinuousSelection(nextSegments, remaining, 0);
+      selectionAnchorIndexRef.current = Math.max(0, normalized.startIndex);
+      return normalized.ids;
     });
   };
 
   const handleSelectSegmentToSeek = (segment: TranscriptSegment) => {
     setActiveSegmentIndex(segment.index);
     setCurrentTime(segment.startTime);
-    setAutoPauseAtSec(null);
+    playerHandleRef.current?.cancelSegmentRange({ pauseVideo: false });
     if (shadowingMode === 'listen_repeat' && selectedSegmentIds.length <= 1) {
+      selectionAnchorIndexRef.current = segment.index;
       setSelectedSegmentIds([segment.id]);
     }
     playerHandleRef.current?.seekTo(segment.startTime, true);
@@ -726,24 +845,30 @@ export default function App() {
     }
   };
 
-  const handleToggleSegmentSelection = (segmentId: string) => {
-    setSelectedSegmentIds((prev) => {
-      if (prev.includes(segmentId)) {
-        return prev.length > 1 ? prev.filter((id) => id !== segmentId) : prev;
-      }
-      const next = [...prev, segmentId];
-      if (!currentVideo) return next;
-      return currentVideo.segments
-        .filter((s) => next.includes(s.id))
-        .map((s) => s.id);
-    });
+  const handleToggleSegmentSelection = (
+    segmentId: string,
+    options?: { shiftKey?: boolean }
+  ) => {
+    if (!currentVideo) return;
+    const result = applyContinuousSegmentSelection(
+      currentVideo.segments,
+      selectedSegmentIds,
+      segmentId,
+      selectionAnchorIndexRef.current,
+      Boolean(options?.shiftKey)
+    );
+    selectionAnchorIndexRef.current = result.anchorIndex;
+    setSelectedSegmentIds(result.ids);
   };
 
   const handleSelectActiveOnly = () => {
     if (!currentVideo) return;
     const currentSeg =
       currentVideo.segments[activeSegmentIndex] || currentVideo.segments[0];
-    setSelectedSegmentIds(currentSeg ? [currentSeg.id] : []);
+    if (currentSeg) {
+      selectionAnchorIndexRef.current = currentSeg.index;
+      setSelectedSegmentIds([currentSeg.id]);
+    }
   };
 
   const handleSelectAllSegments = () => {
@@ -751,8 +876,12 @@ export default function App() {
     if (selectedSegmentIds.length === currentVideo.segments.length) {
       const currentSeg =
         currentVideo.segments[activeSegmentIndex] || currentVideo.segments[0];
-      setSelectedSegmentIds(currentSeg ? [currentSeg.id] : []);
+      if (currentSeg) {
+        selectionAnchorIndexRef.current = currentSeg.index;
+        setSelectedSegmentIds([currentSeg.id]);
+      }
     } else {
+      selectionAnchorIndexRef.current = 0;
       setSelectedSegmentIds(currentVideo.segments.map((s) => s.id));
       if (shadowingMode === 'simultaneous') {
         setActiveSegmentIndex(0);
@@ -765,12 +894,12 @@ export default function App() {
 
   const handleStartShadowingSegment = (segment: TranscriptSegment) => {
     setActiveSegmentIndex(segment.index);
+    selectionAnchorIndexRef.current = segment.index;
     setSelectedSegmentIds([segment.id]);
     setShadowingMode('listen_repeat');
     setLoopSegment(null);
-    setAutoPauseAtSec(segment.endTime);
-    if (playerHandleRef.current?.playRange) {
-      playerHandleRef.current.playRange(segment.startTime, segment.endTime);
+    if (triggerStartListenRepeatRef.current) {
+      triggerStartListenRepeatRef.current([segment]);
     } else {
       playerHandleRef.current?.seekTo(segment.startTime, true);
       playerHandleRef.current?.play();
@@ -801,7 +930,7 @@ export default function App() {
     setDictAnchorRect(anchorRect);
     setDictError(null);
 
-    const cacheKey = `${currentVideo.language}:${cleanWord}:${sentence.trim()}`;
+    const cacheKey = `${activeProvider}:${locale}:${currentVideo.language}:${cleanWord}:${sentence.trim()}`;
     const cached = getCachedDictionaryLookup(cacheKey);
     if (cached) {
       setIsLoadingDict(false);
@@ -820,6 +949,8 @@ export default function App() {
           word: cleanWord,
           sentence,
           language: currentVideo.language,
+          uiLocale: locale,
+          provider: activeProvider,
         }),
         signal: controller.signal,
       });
@@ -828,9 +959,10 @@ export default function App() {
       if (!response.ok) {
         throw new Error(data.detail || data.error || 'Could not look up word.');
       }
-      setDictionaryResult(data);
-      if (!isDegradedDictionaryEntry(data)) {
-        setCachedDictionaryLookup(cacheKey, data);
+      const localized = { ...data, uiLocale: data.uiLocale || locale };
+      setDictionaryResult(localized);
+      if (!isDegradedDictionaryEntry(localized)) {
+        setCachedDictionaryLookup(cacheKey, localized);
       }
     } catch (err: any) {
       if (err?.name === 'AbortError' || reqId !== dictRequestSeq.current) return;
@@ -841,6 +973,59 @@ export default function App() {
       }
     }
   };
+
+  // Automatically re-fetch an open Live Dictionary entry when the user switches UI language
+  useEffect(() => {
+    if (!selectedWord || !currentVideo || isLoadingDict || !dictionaryResult) return;
+    if ((dictionaryResult.uiLocale || 'en') === locale) return;
+    const reqId = ++dictRequestSeq.current;
+    dictAbortRef.current?.abort();
+    const controller = new AbortController();
+    dictAbortRef.current = controller;
+
+    const cacheKey = `${activeProvider}:${locale}:${currentVideo.language}:${selectedWord}:${selectedWordSentence.trim()}`;
+    const cached = getCachedDictionaryLookup(cacheKey);
+    if (cached) {
+      setDictionaryResult(cached);
+      return;
+    }
+
+    setIsLoadingDict(true);
+    setDictError(null);
+    void (async () => {
+      try {
+        const response = await fetch('/api/dictionary/lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            word: selectedWord,
+            sentence: selectedWordSentence,
+            language: currentVideo.language,
+            uiLocale: locale,
+            provider: activeProvider,
+          }),
+          signal: controller.signal,
+        });
+        const data = (await response.json()) as DictionaryLookupResult & { error?: string; detail?: string };
+        if (reqId !== dictRequestSeq.current) return;
+        if (!response.ok) {
+          throw new Error(data.detail || data.error || 'Could not look up word.');
+        }
+        const localized = { ...data, uiLocale: data.uiLocale || locale };
+        setDictionaryResult(localized);
+        if (!isDegradedDictionaryEntry(localized)) {
+          setCachedDictionaryLookup(cacheKey, localized);
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || reqId !== dictRequestSeq.current) return;
+        setDictError(err?.message || 'Dictionary lookup failed.');
+      } finally {
+        if (reqId === dictRequestSeq.current) {
+          setIsLoadingDict(false);
+        }
+      }
+    })();
+  }, [locale]);
 
   const handleCloseDictionary = () => {
     dictRequestSeq.current += 1;
@@ -870,6 +1055,7 @@ export default function App() {
     const seg = currentVideo.segments[clampedIndex];
     setActiveSegmentIndex(clampedIndex);
     if (selectSingle && seg) {
+      selectionAnchorIndexRef.current = clampedIndex;
       setSelectedSegmentIds([seg.id]);
     }
     return seg;
@@ -904,7 +1090,160 @@ export default function App() {
     }
   };
 
+  const runBackgroundCoaching = async (baseReport: ShadowingAssessmentReport) => {
+    const reqId = ++coachingReqSeqRef.current;
+    coachingAbortRef.current?.abort();
+    const controller = new AbortController();
+    coachingAbortRef.current = controller;
+
+    setLatestReport((prev) =>
+      prev && prev.id === baseReport.id
+        ? { ...prev, coachingStatus: 'loading', coachingError: undefined }
+        : prev
+    );
+
+    try {
+      const { audioDataUrl: _omitAudio, ...reportPayload } = baseReport;
+      const res = await fetch('/api/shadowing/coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordingId: baseReport.recordingId,
+          language: baseReport.language,
+          uiLocale: locale,
+          provider: activeProvider,
+          mode: baseReport.mode,
+          durationSec: baseReport.metrics?.durationSec ?? 0,
+          report: reportPayload,
+        }),
+        signal: controller.signal,
+      });
+
+      if (reqId !== coachingReqSeqRef.current) return;
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        const rawText = await res.text().catch(() => '');
+        const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+        const pageTitle = titleMatch ? titleMatch[1].trim() : '';
+        const sessionExpiredMsg = [
+          'Preview session expired during AI coaching. Refresh the page or click Retry AI Coaching.',
+          'AIコーチング中にプレビューセッションが期限切れになりました。ページを再読み込みするか、再試行をクリックしてください。',
+          'AI 指導分析期間預覽工作階段已過期，請重新整理頁面或點擊「重試 AI 指導」。',
+          'AI 指导分析期间预览会话已过期，请刷新页面或点击“重试 AI 指导”。',
+        ][localeIndex];
+        const proxyTimeoutMsg = [
+          'AI coaching proxy timed out. Click Retry AI Coaching to try again.',
+          'AIコーチングの通信がタイムアウトしました。「AI指導を再試行」をクリックしてください。',
+          'AI 指導連線逾時，請點擊「重試 AI 指導」再試一次。',
+          'AI 指导连接超时，请点击“重试 AI 指导”再试一次。',
+        ][localeIndex];
+        const friendlyMsg =
+          res.redirected || /cookie check|sign in|auth/i.test(pageTitle)
+            ? sessionExpiredMsg
+            : proxyTimeoutMsg;
+        setLatestReport((prev) =>
+          prev && prev.id === baseReport.id
+            ? { ...prev, coachingStatus: 'failed', coachingError: friendlyMsg }
+            : prev
+        );
+        return;
+      }
+
+      const data = await res.json();
+      if (reqId !== coachingReqSeqRef.current) return;
+
+      if (!res.ok) {
+        const errMsg =
+          typeof data?.detail === 'string'
+            ? data.detail
+            : data?.error || `AI coaching failed (HTTP ${res.status}).`;
+        setLatestReport((prev) =>
+          prev && prev.id === baseReport.id
+            ? { ...prev, coachingStatus: 'failed', coachingError: errMsg }
+            : prev
+        );
+        return;
+      }
+
+      const enrichedReport: ShadowingAssessmentReport = {
+        ...baseReport,
+        uiLocale: data.uiLocale || locale,
+        coachingStatus:
+          data.coachingStatus === 'failed' ? 'failed' : 'complete',
+        coachingTier:
+          data.coachingTier === 'native_audio' ||
+          data.coachingTier === 'telemetry' ||
+          data.coachingTier === 'local_llm'
+            ? data.coachingTier
+            : baseReport.coachingTier,
+        coachingSource:
+          typeof data.coachingSource === 'string'
+            ? data.coachingSource
+            : baseReport.coachingSource,
+        coachingError:
+          typeof data.coachingError === 'string' && data.coachingError.trim()
+            ? data.coachingError
+            : undefined,
+        analysisMethod:
+          typeof data.analysisMethod === 'string'
+            ? data.analysisMethod
+            : baseReport.analysisMethod,
+        audioCoaching: data.audioCoaching || baseReport.audioCoaching,
+        phoneme_issues: Array.isArray(data.phoneme_issues)
+          ? data.phoneme_issues
+          : baseReport.phoneme_issues,
+        rhythm_and_intonation_notes: Array.isArray(data.rhythm_and_intonation_notes)
+          ? data.rhythm_and_intonation_notes
+          : baseReport.rhythm_and_intonation_notes,
+        top_2_actionable_drills: Array.isArray(data.top_2_actionable_drills)
+          ? data.top_2_actionable_drills
+          : baseReport.top_2_actionable_drills,
+        encouragement:
+          typeof data.encouragement === 'string'
+            ? data.encouragement
+            : baseReport.encouragement,
+        pronunciationFeedback: Array.isArray(data.pronunciationFeedback)
+          ? data.pronunciationFeedback
+          : baseReport.pronunciationFeedback,
+        improvementSuggestions: Array.isArray(data.improvementSuggestions)
+          ? data.improvementSuggestions
+          : baseReport.improvementSuggestions,
+        scoreExplanation:
+          typeof data.scoreExplanation === 'string'
+            ? data.scoreExplanation
+            : baseReport.scoreExplanation,
+      };
+
+      setLatestReport((prev) =>
+        prev && prev.id === baseReport.id ? enrichedReport : prev
+      );
+
+      if (!enrichedReport.isDemo) {
+        const updatedHistory = await savePracticeReportApi(enrichedReport);
+        if (reqId === coachingReqSeqRef.current) {
+          setPracticeHistory(updatedHistory);
+        }
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || reqId !== coachingReqSeqRef.current) return;
+      setLatestReport((prev) =>
+        prev && prev.id === baseReport.id
+          ? {
+              ...prev,
+              coachingStatus: 'failed',
+              coachingError:
+                err?.message || 'AI coaching request failed. Deterministic feedback is shown below.',
+            }
+          : prev
+      );
+    }
+  };
+
   const handleReportGenerated = async (report: ShadowingAssessmentReport) => {
+    coachingReqSeqRef.current += 1;
+    coachingAbortRef.current?.abort();
+
     setLatestReport(report);
     setActiveDiffMap({ latest: report.wordDiff });
     setActiveDiffSegmentIds(report.segmentIds);
@@ -921,9 +1260,14 @@ export default function App() {
         block: 'start',
       });
     }, 120);
+
+    // Phase 2: Non-blocking AI coaching (Local Qwen3.5 ADK or Gemini 5-min tiered)
+    if (!report.isDemo && report.coachingStatus === 'pending') {
+      void runBackgroundCoaching(report);
+    }
   };
 
-  const handleToggleSetting = async (patch: Record<string, boolean>) => {
+  const handleToggleSetting = async (patch: Record<string, boolean | string>) => {
     setIsUpdatingSettings(true);
     setSettingsError(null);
     try {
@@ -1022,7 +1366,11 @@ export default function App() {
     : null;
 
   const targetPracticeSegments = currentVideo
-    ? currentVideo.segments.filter((s) => selectedSegmentIds.includes(s.id))
+    ? resolveContinuousSelection(
+        currentVideo.segments,
+        selectedSegmentIds,
+        activeSegmentIndex
+      ).segments
     : [];
 
   const isCurrentWordSaved = Boolean(
@@ -1089,7 +1437,10 @@ export default function App() {
           <select
             aria-label="Interface language"
             value={locale}
-            onChange={(event) => setLocale(event.target.value)}
+            onChange={(event) => {
+              const next = locales.find((v) => v === event.target.value) ?? 'en';
+              setLocale(next);
+            }}
           >
             {locales.map((value, index) => (
               <option key={value} value={value} lang={value}>
@@ -1155,6 +1506,18 @@ export default function App() {
         </dialog>
       )}
 
+      {/* Gemini API Key Confirmation / Entry Modal */}
+      <GeminiApiKeyModal
+        open={showGeminiKeyModal}
+        locale={locale}
+        systemStatus={systemStatus}
+        activateOnSave
+        onClose={() => setShowGeminiKeyModal(false)}
+        onStatusUpdated={(nextStatus) => {
+          setSystemStatus(nextStatus);
+        }}
+      />
+
       {/* Non-blocking Floating Dictionary Window (S04) */}
       <DictionaryPopover
         lookupResult={dictionaryResult}
@@ -1163,6 +1526,7 @@ export default function App() {
         selectedWord={selectedWord}
         anchorRect={dictAnchorRect}
         isSaved={isCurrentWordSaved}
+        locale={locale}
         onClose={handleCloseDictionary}
         onSaveWord={handleSaveVocabularyWord}
       />
@@ -1207,42 +1571,101 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Runtime Local AI Model Selection (Section 9) */}
+                {/* Unified AI Model Selection (Local AI Models vs Gemini Cloud Models) */}
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <label htmlFor="model-select" className="shrink-0">
-                    {uiCopy.modelLabel[localeIndex]}
+                  <label htmlFor="home-provider-select" className="shrink-0">
+                    {uiCopy.providerLabel[localeIndex]}
                   </label>
-                  <div className="flex-1 min-w-[200px] flex items-center gap-2">
+                  <div className="flex-1 min-w-[200px] flex flex-wrap items-center gap-2">
                     <select
-                      id="model-select"
-                      value={activeModelId}
-                      disabled={isSwitchingModel || isLoadingTranscript || models.length === 0}
-                      onChange={(e) => handleModelSwitch(e.target.value)}
-                      className="text-xs sm:text-sm"
+                      id="home-provider-select"
+                      value={activeProvider}
+                      disabled={isLoadingTranscript || isUpdatingSettings}
+                      onChange={(e) =>
+                        void handleProviderSelectionChange(
+                          e.target.value === 'gemini_cloud' ? 'gemini_cloud' : 'local'
+                        )
+                      }
+                      className="text-xs sm:text-sm flex-1 min-w-[180px]"
                     >
-                      {models.length === 0 ? (
-                        <option value="">Qwen3.5-9B-GGUF:Q6_K (Default)</option>
-                      ) : (
-                        models.map((m) => {
-                          const label = m.displayName || m.name || m.id;
-                          const statusTag = m.active
-                            ? '[Active]'
-                            : m.installed
-                            ? '[Installed]'
-                            : '[Not Installed]';
-                          return (
-                            <option key={m.id} value={m.id} disabled={!m.installed}>
-                              {label} ({m.sizeGb} GiB) {statusTag}
-                            </option>
-                          );
-                        })
-                      )}
+                      <option value="local">{uiCopy.providerLocalOption[localeIndex]}</option>
+                      <option value="gemini_cloud">{uiCopy.providerCloudOption[localeIndex]}</option>
                     </select>
-                    {isSwitchingModel && (
-                      <Loader2 className="w-4 h-4 animate-spin text-sky-400 shrink-0" />
+                    {activeProvider === 'gemini_cloud' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowGeminiKeyModal(true)}
+                        className="px-2.5 py-2 text-xs font-semibold bg-[#151925] text-[#c3bbff] border border-[#525a6d] hover:border-[#c3bbff] rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>
+                          {systemStatus?.geminiKeyMask || uiCopy.manageKeyBtn[localeIndex]}
+                        </span>
+                      </button>
                     )}
                   </div>
                 </div>
+
+                {activeProvider === 'local' ? (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label htmlFor="model-select" className="shrink-0">
+                      {uiCopy.localModelLabel[localeIndex]}
+                    </label>
+                    <div className="flex-1 min-w-[200px] flex items-center gap-2">
+                      <select
+                        id="model-select"
+                        value={activeModelId}
+                        disabled={isSwitchingModel || isLoadingTranscript || models.length === 0}
+                        onChange={(e) => handleModelSwitch(e.target.value)}
+                        className="text-xs sm:text-sm"
+                      >
+                        {models.length === 0 ? (
+                          <option value="">Qwen3.5-9B-GGUF:Q6_K (Default)</option>
+                        ) : (
+                          models.map((m) => {
+                            const label = m.displayName || m.name || m.id;
+                            const statusTag = m.active
+                              ? '[Active]'
+                              : m.installed
+                              ? '[Installed]'
+                              : '[Not Installed]';
+                            return (
+                              <option key={m.id} value={m.id} disabled={!m.installed}>
+                                {label} ({m.sizeGb} GiB) {statusTag}
+                              </option>
+                            );
+                          })
+                        )}
+                      </select>
+                      {isSwitchingModel && (
+                        <Loader2 className="w-4 h-4 animate-spin text-sky-400 shrink-0" />
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label htmlFor="home-thinking-select" className="shrink-0">
+                      {uiCopy.thinkingLabel[localeIndex]}
+                    </label>
+                    <div className="flex-1 min-w-[200px] flex items-center gap-2">
+                      <select
+                        id="home-thinking-select"
+                        value={youtubeThinkingLevel}
+                        disabled={isLoadingTranscript}
+                        onChange={(e) =>
+                          void handleThinkingLevelChange(
+                            e.target.value === 'high' ? 'high' : 'medium'
+                          )
+                        }
+                        className="text-xs sm:text-sm"
+                      >
+                        <option value="medium">{uiCopy.thinkingMedium[localeIndex]}</option>
+                        <option value="high">{uiCopy.thinkingHigh[localeIndex]}</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
                 {modelError && (
                   <p role="alert" className="echo-error">
                     {modelError}
@@ -1354,15 +1777,23 @@ export default function App() {
             <p role="status" className="echo-progress">
               The original material is unavailable. You can still review this report.
             </p>
-            <PerformanceReport report={latestReport} />
+            <PerformanceReport
+              report={latestReport}
+              locale={locale}
+              onRetryCoaching={
+                !latestReport.isDemo
+                  ? () => void runBackgroundCoaching(latestReport)
+                  : undefined
+              }
+            />
           </section>
         )}
 
         {/* PRACTICE STUDIO */}
         {activeTab === 'studio' && currentVideo && (
           <div className="space-y-4">
-            {/* Video Metadata */}
-            <div className="flex flex-wrap items-start justify-between gap-2 px-1 text-xs text-[#b8c1d4]">
+            {/* Video Metadata + Practice Studio Model Selection Dropdown */}
+            <div className="flex flex-wrap items-start justify-between gap-3 px-1 text-xs text-[#b8c1d4]">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <h1 className="echo-video-title text-[#eef1fa] break-words">
                   {currentVideo.title}
@@ -1377,6 +1808,60 @@ export default function App() {
                   <span>{currentVideo.level}</span>
                 </div>
               </div>
+
+              {/* Practice Studio Model Selection Controls */}
+              <div className="flex flex-wrap items-center gap-2 bg-[#1e2331] border border-[#3d465c] rounded-xl px-3 py-2 shrink-0 max-w-full">
+                <label
+                  htmlFor="studio-provider-select"
+                  className="text-xs font-semibold text-[#b8c1d4] whitespace-nowrap"
+                >
+                  {uiCopy.providerLabel[localeIndex]}
+                </label>
+                <select
+                  id="studio-provider-select"
+                  value={activeProvider}
+                  disabled={isShadowingBusy || isUpdatingSettings}
+                  onChange={(e) =>
+                    void handleProviderSelectionChange(
+                      e.target.value === 'gemini_cloud' ? 'gemini_cloud' : 'local'
+                    )
+                  }
+                  className="!py-1.5 !px-2.5 !pr-8 text-xs font-semibold"
+                >
+                  <option value="local">{uiCopy.providerLocalOption[localeIndex]}</option>
+                  <option value="gemini_cloud">{uiCopy.providerCloudOption[localeIndex]}</option>
+                </select>
+
+                {activeProvider === 'gemini_cloud' && (
+                  <>
+                    <select
+                      aria-label={uiCopy.thinkingLabel[localeIndex]}
+                      value={youtubeThinkingLevel}
+                      disabled={isShadowingBusy}
+                      onChange={(e) =>
+                        void handleThinkingLevelChange(
+                          e.target.value === 'high' ? 'high' : 'medium'
+                        )
+                      }
+                      className="!py-1.5 !px-2.5 !pr-8 text-xs"
+                    >
+                      <option value="medium">{uiCopy.thinkingMedium[localeIndex]}</option>
+                      <option value="high">{uiCopy.thinkingHigh[localeIndex]}</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowGeminiKeyModal(true)}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#151925] text-[#c3bbff] border border-[#525a6d] hover:border-[#c3bbff] rounded-lg flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>
+                        {systemStatus?.geminiKeyMask || uiCopy.manageKeyBtn[localeIndex]}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             <div className="echo-studio">
@@ -1384,6 +1869,7 @@ export default function App() {
               <div className="echo-reader">
                 <TranscriptReader
                   language={currentVideo.language}
+                  locale={locale}
                   segments={currentVideo.segments}
                   activeSegmentIndex={activeSegmentIndex}
                   selectedSegmentIds={selectedSegmentIds}
@@ -1411,13 +1897,12 @@ export default function App() {
               {/* RIGHT COLUMN: Video Player + AI Shadowing Practice */}
               <div className="echo-media space-y-3">
                 <YouTubePlayer
-                  key={currentVideo.videoId}
+                  key={`player-${currentVideo.videoId}`}
                   videoId={currentVideo.videoId}
                   currentTime={currentTime}
                   isPlaying={isPlaying}
                   playbackRate={playbackRate}
                   loopSegment={loopSegment}
-                  autoPauseAtSec={autoPauseAtSec}
                   activeSegmentStartTime={activeSegment?.startTime}
                   onTimeUpdate={setCurrentTime}
                   onPlayStateChange={setIsPlaying}
@@ -1425,21 +1910,19 @@ export default function App() {
                   onToggleLoopSegment={() => handleToggleLoopSegment()}
                   onPrevSegment={handlePrevSegment}
                   onNextSegment={handleNextSegment}
-                  onAutoPauseReached={() => {
-                    setAutoPauseAtSec(null);
-                    setAutoPauseTriggerCount((c) => c + 1);
-                  }}
                   onVideoEnded={() => setVideoEndedCount((c) => c + 1)}
                   playerRefOut={playerHandleRef}
                 />
 
                 {activeSegment && (
                   <ShadowingStudio
-                    key={currentVideo.videoId}
+                    key={`studio-${currentVideo.videoId}`}
                     videoId={currentVideo.videoId}
                     videoTitle={currentVideo.title}
                     channel={currentVideo.channel}
                     language={currentVideo.language}
+                    uiLocale={locale}
+                    activeProvider={activeProvider}
                     mode={shadowingMode}
                     showFurigana={showFurigana}
                     allSegments={currentVideo.segments}
@@ -1448,19 +1931,18 @@ export default function App() {
                     isEvaluating={isShadowingBusy}
                     playerHandleRef={playerHandleRef}
                     onModeChange={handleModeChange}
-                    onSetAutoPauseAtSec={setAutoPauseAtSec}
                     onClearLoopSegment={() => setLoopSegment(null)}
                     onReportGenerated={handleReportGenerated}
                     onPreviewStateChange={setS05PreviewState}
                     onBusyStateChange={setIsShadowingBusy}
                     onEvaluationError={setEvaluationError}
-                    autoPauseTriggerCount={autoPauseTriggerCount}
                     videoEndedCount={videoEndedCount}
                     latestReport={latestReport}
                     onAdvanceToNextSegment={handleAdvanceToNextSegment}
                     onAdvanceToSegmentIndex={handleAdvanceToSegmentIndex}
                     triggerAnalyzeRef={triggerAnalyzeRef}
                     triggerRecordAgainRef={triggerRecordAgainRef}
+                    triggerStartListenRepeatRef={triggerStartListenRepeatRef}
                   />
                 )}
 
@@ -1475,7 +1957,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* FULL-WIDTH S05: Post-Recording Local Whisper Preview */}
+            {/* FULL-WIDTH S05: Post-Recording Speech Preview */}
             <RecognizedSpeechPreview
               state={s05PreviewState}
               onAnalyzeResult={() => triggerAnalyzeRef.current?.()}
@@ -1487,6 +1969,12 @@ export default function App() {
               <div ref={reportSectionRef} className="pt-1">
                 <PerformanceReport
                   report={latestReport}
+                  locale={locale}
+                  onRetryCoaching={
+                    !latestReport.isDemo
+                      ? () => void runBackgroundCoaching(latestReport)
+                      : undefined
+                  }
                   onReplayOriginalSegment={() => {
                     const firstSeg =
                       currentVideo.segments.find((s) =>
@@ -1497,23 +1985,22 @@ export default function App() {
                     }
                   }}
                   onRetryPractice={() => {
-                    const matchedSegs = currentVideo.segments.filter((s) =>
-                      latestReport.segmentIds.includes(s.id)
+                    const normalized = resolveContinuousSelection(
+                      currentVideo.segments,
+                      latestReport.segmentIds,
+                      activeSegmentIndex
                     );
+                    const matchedSegs = normalized.segments;
                     const firstSeg = matchedSegs[0] || activeSegment;
-                    const lastSeg = matchedSegs[matchedSegs.length - 1] || firstSeg;
-                    if (firstSeg && lastSeg) {
+                    if (firstSeg) {
                       if (matchedSegs.length > 1 && latestReport.mode === 'listen_repeat') {
                         setActiveSegmentIndex(firstSeg.index);
-                        setSelectedSegmentIds(matchedSegs.map((s) => s.id));
+                        selectionAnchorIndexRef.current = firstSeg.index;
+                        setSelectedSegmentIds(normalized.ids);
                         setShadowingMode('listen_repeat');
                         setLoopSegment(null);
-                        setAutoPauseAtSec(lastSeg.endTime);
-                        if (playerHandleRef.current?.playRange) {
-                          playerHandleRef.current.playRange(
-                            firstSeg.startTime,
-                            lastSeg.endTime
-                          );
+                        if (triggerStartListenRepeatRef.current) {
+                          triggerStartListenRepeatRef.current(matchedSegs);
                         } else {
                           playerHandleRef.current?.seekTo(firstSeg.startTime, true);
                           playerHandleRef.current?.play();
@@ -1579,13 +2066,16 @@ export default function App() {
               if (targetVid) {
                 handleLoadVideoMaterial(targetVid);
                 setShadowingMode(rep.mode);
-                const segments = targetVid.segments.filter((segment) =>
-                  rep.segmentIds.includes(segment.id)
+                const normalized = resolveContinuousSelection(
+                  targetVid.segments,
+                  rep.segmentIds,
+                  0
                 );
-                if (segments.length > 0) {
-                  setActiveSegmentIndex(segments[0].index);
-                  setCurrentTime(segments[0].startTime);
-                  setSelectedSegmentIds(segments.map((segment) => segment.id));
+                if (normalized.segments.length > 0) {
+                  setActiveSegmentIndex(normalized.segments[0].index);
+                  selectionAnchorIndexRef.current = normalized.startIndex;
+                  setCurrentTime(normalized.segments[0].startTime);
+                  setSelectedSegmentIds(normalized.ids);
                 }
               } else {
                 setCurrentVideo(null);
@@ -1608,6 +2098,137 @@ export default function App() {
         {activeTab === 'settings' && (
           <section className="space-y-4">
             <h1 className="echo-page-title text-[#eef1fa]">{navigation.settings[localeIndex]}</h1>
+
+            {/* Dual-Mode AI Providers & Gemini Cloud Card */}
+            <section className="echo-panel space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="mb-0! flex items-center gap-2 text-[#eef1fa]">
+                  <Sparkles className="w-5 h-5 text-[#c3bbff]" />
+                  <span>{uiCopy.aiProvidersTitle[localeIndex]}</span>
+                </h2>
+                <span className="px-2.5 py-1 rounded-md bg-[#151925] border border-[#525a6d] text-xs font-semibold text-[#c3bbff]">
+                  Active: {activeProvider === 'gemini_cloud' ? 'Gemini Cloud' : 'Local AI'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Local AI Models Column */}
+                <div className="p-3.5 bg-[#151925] border border-[#525a6d] rounded-lg space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#eef1fa]">
+                      Local AI Models (Qwen3.5 + Whisper)
+                    </span>
+                    {activeProvider !== 'local' && (
+                      <button
+                        type="button"
+                        disabled={isUpdatingSettings}
+                        onClick={() => void handleToggleSetting({ ai_provider: 'local' })}
+                        className="px-2.5 py-1 text-xs font-semibold bg-[#262d40] hover:bg-[#323b52] text-[#eef1fa] border border-[#525a6d] rounded-md cursor-pointer"
+                      >
+                        Switch to Local
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="settings-local-model-select"
+                      className="block text-xs text-[#b8c1d4]"
+                    >
+                      Active Local Qwen3.5 GGUF Model
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <select
+                        id="settings-local-model-select"
+                        value={activeModelId}
+                        disabled={isSwitchingModel || models.length === 0}
+                        onChange={(e) => handleModelSwitch(e.target.value)}
+                        className="w-full text-xs"
+                      >
+                        {models.length === 0 ? (
+                          <option value="">Qwen3.5-9B-GGUF:Q6_K (Default)</option>
+                        ) : (
+                          models.map((m) => {
+                            const label = m.displayName || m.name || m.id;
+                            const statusTag = m.active
+                              ? '[Active]'
+                              : m.installed
+                              ? '[Installed]'
+                              : '[Not Installed]';
+                            return (
+                              <option key={m.id} value={m.id} disabled={!m.installed}>
+                                {label} ({m.sizeGb} GiB) {statusTag}
+                              </option>
+                            );
+                          })
+                        )}
+                      </select>
+                      {isSwitchingModel && (
+                        <Loader2 className="w-4 h-4 animate-spin text-[#c3bbff] shrink-0" />
+                      )}
+                    </div>
+                    {modelError && (
+                      <p role="alert" className="echo-error">
+                        {modelError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Gemini Cloud Models Column */}
+                <div className="p-3.5 bg-[#151925] border border-[#525a6d] rounded-lg space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#eef1fa]">
+                      Gemini Cloud Models
+                    </span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        systemStatus?.geminiConfigured ? 'text-[#6ee7b7]' : 'text-[#fcd34d]'
+                      }`}
+                    >
+                      {systemStatus?.geminiConfigured
+                        ? `Key Saved (${systemStatus.geminiKeyMask || 'Configured'})`
+                        : 'Key Not Configured'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowGeminiKeyModal(true)}
+                      className="echo-primary text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>
+                        {systemStatus?.geminiConfigured
+                          ? 'Manage Gemini API Key'
+                          : 'Set Gemini API Key'}
+                      </span>
+                    </button>
+
+                    <select
+                      aria-label={uiCopy.thinkingLabel[localeIndex]}
+                      value={youtubeThinkingLevel}
+                      onChange={(e) =>
+                        void handleThinkingLevelChange(
+                          e.target.value === 'high' ? 'high' : 'medium'
+                        )
+                      }
+                      className="text-xs !py-1.5"
+                    >
+                      <option value="medium">{uiCopy.thinkingMedium[localeIndex]}</option>
+                      <option value="high">{uiCopy.thinkingHigh[localeIndex]}</option>
+                    </select>
+                  </div>
+
+                  <div className="text-[11px] font-mono-tabular text-[#b8c1d4]">
+                    {(systemStatus?.geminiModels?.youtube || 'gemini-4-hydrogen')} ·{' '}
+                    {(systemStatus?.geminiModels?.liveAsr || 'gemini-3.5-transcribe-live')} ·{' '}
+                    {(systemStatus?.geminiModels?.dictionary || 'gemini-3.1-flash-lite')}
+                  </div>
+                </div>
+              </div>
+            </section>
 
             <div className="echo-settings">
               {/* Left Card: Study Backup */}
@@ -1904,6 +2525,34 @@ export default function App() {
                 </div>
               </section>
             </div>
+
+            {/* Uninstall CLI Commands Card */}
+            {systemStatus?.uninstall?.commands && (
+              <section className="echo-panel space-y-2.5">
+                <h2 className="mb-0! flex items-center gap-2 text-[#eef1fa]">
+                  <Terminal className="w-4 h-4 text-[#c3bbff]" />
+                  <span>Uninstall CLI Commands</span>
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono-tabular text-[#b8c1d4]">
+                  <div className="p-2.5 bg-[#151925] border border-[#3d465c] rounded-lg">
+                    <div className="text-[#eef1fa] font-sans font-semibold mb-0.5">Dry Run</div>
+                    <code>{systemStatus.uninstall.commands.dryRun}</code>
+                  </div>
+                  <div className="p-2.5 bg-[#151925] border border-[#3d465c] rounded-lg">
+                    <div className="text-[#eef1fa] font-sans font-semibold mb-0.5">Interactive</div>
+                    <code>{systemStatus.uninstall.commands.interactive}</code>
+                  </div>
+                  <div className="p-2.5 bg-[#151925] border border-[#3d465c] rounded-lg">
+                    <div className="text-[#eef1fa] font-sans font-semibold mb-0.5">Keep Study Data</div>
+                    <code>{systemStatus.uninstall.commands.keepData}</code>
+                  </div>
+                  <div className="p-2.5 bg-[#151925] border border-[#3d465c] rounded-lg">
+                    <div className="text-[#eef1fa] font-sans font-semibold mb-0.5">Full Reset</div>
+                    <code>{systemStatus.uninstall.commands.fullReset}</code>
+                  </div>
+                </div>
+              </section>
+            )}
           </section>
         )}
       </main>

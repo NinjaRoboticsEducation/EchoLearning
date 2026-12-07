@@ -9,7 +9,7 @@ import json
 import logging
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 try:
@@ -141,7 +141,7 @@ async def start_transcript_job(
         raise ValueError("Provide a valid 11-character YouTube URL or video ID.")
 
     job_id = f"job_{uuid.uuid4().hex[:12]}"
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     record: dict[str, Any] = {
         "jobId": job_id,
         "videoId": video_id,
@@ -183,7 +183,7 @@ async def start_transcript_job(
             if db_inner is not None and hasattr(db_inner, "update_job"):
                 db_inner.update_job(job_id, "failed", error=record["error"])
         finally:
-            record["updatedAt"] = datetime.now(timezone.utc).isoformat()
+            record["updatedAt"] = datetime.now(UTC).isoformat()
 
     _job_tasks[job_id] = asyncio.create_task(_runner())
     return {
@@ -223,7 +223,7 @@ def cancel_job(
     if task and not task.done():
         task.cancel()
         record["status"] = "cancelled"
-        record["updatedAt"] = datetime.now(timezone.utc).isoformat()
+        record["updatedAt"] = datetime.now(UTC).isoformat()
         db = _get_db()
         if db is not None and hasattr(db, "update_job"):
             try:
@@ -255,7 +255,9 @@ async def lookup_word(
 ) -> dict[str, Any]:
     """Look up a word in context using the local EchoLearning dictionary service."""
     import re
+
     import httpx
+
     from .agents.dictionary_agent import lookup_word_with_agent
 
     clean_word = re.sub(r"[.,!?;:\"'()「」『』、。！？—\-/?#%&]+", "", word.strip()).strip() or word.strip()
@@ -314,7 +316,7 @@ def save_vocabulary(
         "videoId": "",
         "videoTitle": "MCP Saved Vocabulary",
         "timestampSec": 0.0,
-        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "createdAt": datetime.now(UTC).isoformat(),
     }
     saved = save_fn(item)
     return {"status": "saved", "item": saved if isinstance(saved, dict) else item}
@@ -363,7 +365,8 @@ async def pronounce_text(
     language: Language = "en",
 ) -> dict[str, Any]:
     """Synthesize offline spoken audio (base64 WAV) for an English or Japanese phrase."""
-    from .routes.tts_routes import TtsRequest, pronounce_text as tts_pronounce
+    from .routes.tts_routes import TtsRequest
+    from .routes.tts_routes import pronounce_text as tts_pronounce
 
     req = TtsRequest(text=text.strip(), language=language)
     return await tts_pronounce(req)
@@ -407,7 +410,7 @@ def export_study_data(
     return {
         "version": 2,
         "format": "json",
-        "exportedAt": datetime.now(timezone.utc).isoformat(),
+        "exportedAt": datetime.now(UTC).isoformat(),
         "materials": materials,
         "vocabulary": vocabulary,
         "history": history,

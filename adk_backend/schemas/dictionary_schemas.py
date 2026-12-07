@@ -3,12 +3,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 LanguageCode = Literal["en", "ja"]
+UiLocale = Literal["en", "ja", "zh-Hant", "zh-Hans"]
 
 
 class DictionaryRequest(BaseModel):
     word: str = Field(min_length=1, max_length=256)
     sentence: str = Field(default="", max_length=2000)
     language: LanguageCode = "en"
+    uiLocale: str = "en"
+    ui_locale: str | None = None
+    provider: Literal["local", "gemini_cloud"] | None = None
 
 
 class ConversationExample(BaseModel):
@@ -20,6 +24,7 @@ class DictionaryLookupResult(BaseModel):
     word: str
     lemma: str
     language: LanguageCode
+    uiLocale: str | None = None
     reading: str
     romaji: str | None = None
     ipa: str | None = None
@@ -34,6 +39,7 @@ class DictionaryLookupResult(BaseModel):
     isDegraded: bool = False
     source: str | None = None
     modelProfileId: str | None = None
+    cached: bool | None = None
 
 
 DictionaryEntry = DictionaryLookupResult

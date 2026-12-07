@@ -19,13 +19,24 @@ from ..agents.transcript_agent import (
     estimate_transcript_level,
     merge_caption_lines_into_complete_segments,
 )
-from ..config import TEMP_AUDIO_DIR, WHISPER_SERVER_URL
-from ..db import save_material, update_material_segment
+from ..config import (
+    DEFAULT_YOUTUBE_THINKING_LEVEL,
+    GEMINI_HYDROGEN_MODEL,
+    TEMP_AUDIO_DIR,
+    WHISPER_SERVER_URL,
+    is_gemini_configured,
+)
+from ..db import get_material, get_settings, save_material, update_material_segment
 from ..schemas.transcript_schemas import (
     FetchTranscriptRequest,
     RetokenizeRequest,
     RetokenizeResponse,
     WordToken,
+)
+from ..services.gemini_client import (
+    GeminiApiError,
+    GeminiConfigError,
+    generate_youtube_shadowing_material,
 )
 from ..tools.tokenizer_tools import (
     detect_japanese_characters,
@@ -245,23 +256,23 @@ def extract_subtitles_with_ytdl_in_process(
             lang = target
 
             # 1. Check manual creator subtitles first
-            for l in [target, alt]:
-                matched = [k for k in subs.keys() if k.lower().startswith(l)]
+            for lang_code in [target, alt]:
+                matched = [k for k in subs.keys() if k.lower().startswith(lang_code)]
                 if matched:
                     chosen_track = subs[matched[0]]
-                    lang = l
+                    lang = lang_code
                     is_auto = False
                     break
 
             # 2. Check auto-generated captions (prioritizing original ASR over auto-translations with tlang)
             if not chosen_track:
-                for l in [target, alt]:
-                    matched = [k for k in auto_subs.keys() if k.lower().startswith(l)]
+                for lang_code in [target, alt]:
+                    matched = [k for k in auto_subs.keys() if k.lower().startswith(lang_code)]
                     if matched:
                         formats = auto_subs[matched[0]]
                         orig = [f for f in formats if "tlang=" not in f.get("url", "")]
                         chosen_track = orig or formats
-                        lang = l
+                        lang = lang_code
                         is_auto = True
                         break
 
@@ -745,12 +756,111 @@ async def generate_transcript_stream(
         wav_path.unlink(missing_ok=True)
 
 
+async def generate_gemini_transcript_stream(
+    video_id: str,
+    preferred_lang: str | None,
+    thinking_level: str,
+) -> AsyncGenerator[str, None]:
+    """Generates NDJSON progress/meta/complete events using Gemini 4 Hydrogen."""
+    eff_lang = "en" if preferred_lang == "en" else "ja"
+    eff_thinking = "high" if thinking_level == "high" else "medium"
+    try:
+        yield (
+            json.dumps(
+                {
+                    "type": "progress",
+                    "progress": 20,
+                    "message": "Fetching YouTube video metadata...",
+                }
+            )
+            + "\n"
+        )
+        oembed_meta = await fetch_youtube_oembed(video_id)
+        title = oembed_meta.get("title") or f"YouTube Video ({video_id})"
+        channel = oembed_meta.get("authorName") or "YouTube Creator"
+        yield (
+            json.dumps(
+                {
+                    "type": "meta",
+                    "videoId": video_id,
+                    "title": title,
+                    "channel": channel,
+                    "durationSec": 180,
+                    "language": eff_lang,
+                }
+            )
+            + "\n"
+        )
+        yield (
+            json.dumps(
+                {
+                    "type": "progress",
+                    "progress": 45,
+                    "message": (
+                        f"Transcribing audio directly with {GEMINI_HYDROGEN_MODEL} "
+                        f"({eff_thinking} thinking)..."
+                    ),
+                }
+            )
+            + "\n"
+        )
+        generated = await generate_youtube_shadowing_material(
+            video_id=video_id,
+            preferred_language=eff_lang,
+            thinking_level=eff_thinking,
+            title=title,
+            channel=channel,
+        )
+        yield (
+            json.dumps(
+                {
+                    "type": "progress",
+                    "progress": 90,
+                    "message": "Caching shadowing segments & Furigana in SQLite...",
+                }
+            )
+            + "\n"
+        )
+        saved = save_material(generated)
+        yield json.dumps({"type": "complete", "video": saved, "cached": False}) + "\n"
+    except Exception as exc:
+        msg = str(exc) or "Failed to generate transcript from YouTube video."
+        yield json.dumps({"type": "error", "error": msg, "message": msg}) + "\n"
+
+
+async def _cached_transcript_stream(cached_video: dict[str, Any]) -> AsyncGenerator[str, None]:
+    yield (
+        json.dumps(
+            {
+                "type": "meta",
+                "videoId": cached_video.get("videoId"),
+                "title": cached_video.get("title"),
+                "channel": cached_video.get("channel"),
+                "durationSec": cached_video.get("durationSec"),
+                "language": cached_video.get("language"),
+            }
+        )
+        + "\n"
+    )
+    yield (
+        json.dumps(
+            {
+                "type": "progress",
+                "progress": 95,
+                "message": "Loaded cached shadowing transcript from SQLite.",
+            }
+        )
+        + "\n"
+    )
+    yield json.dumps({"type": "complete", "video": cached_video, "cached": True}) + "\n"
+
+
 @router.post("/transcript/fetch")
 async def fetch_transcript(req: FetchTranscriptRequest):
     """Fetches, aligns, and tokenizes complete YouTube video transcripts.
 
-    Supports streaming NDJSON (stream: True) with 'meta', 'progress',
-    'partial_segments', 'heartbeat', and 'complete' events.
+    Checks SQLite cache first, then routes to Local AI (yt-dlp + whisper.cpp + fugashi)
+    or Gemini Cloud (gemini-4-hydrogen) based on active provider.
     """
     video_id = extract_youtube_id(req.urlOrId)
     if not video_id:
@@ -759,15 +869,69 @@ async def fetch_transcript(req: FetchTranscriptRequest):
             detail="Please enter a valid 11-character YouTube video URL or ID.",
         )
 
+    ndjson_headers = {
+        "Cache-Control": "no-cache, no-transform",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",
+    }
+
+    # 1. SQLite cache-first lookup
+    cached = get_material(video_id)
+    cached_segments = cached.get("segments") if isinstance(cached, dict) else None
+    if cached and isinstance(cached_segments, list) and len(cached_segments) > 0:
+        if req.stream:
+            return StreamingResponse(
+                _cached_transcript_stream(cached),
+                media_type="application/x-ndjson; charset=utf-8",
+                headers=ndjson_headers,
+            )
+        return {"video": cached, "cached": True}
+
+    settings = get_settings()
+    active_provider = req.provider or (
+        "gemini_cloud" if settings.get("ai_provider") == "gemini_cloud" else "local"
+    )
+    thinking_level = req.thinkingLevel or str(
+        settings.get("youtube_thinking_level") or DEFAULT_YOUTUBE_THINKING_LEVEL
+    )
+
+    if active_provider == "gemini_cloud":
+        if not is_gemini_configured():
+            cfg_err = GeminiConfigError()
+            raise HTTPException(status_code=cfg_err.status_code, detail=str(cfg_err))
+
+        if req.stream:
+            return StreamingResponse(
+                generate_gemini_transcript_stream(
+                    video_id, req.preferredLanguage, thinking_level
+                ),
+                media_type="application/x-ndjson; charset=utf-8",
+                headers=ndjson_headers,
+            )
+
+        try:
+            eff_lang: Any = "en" if req.preferredLanguage == "en" else "ja"
+            eff_thinking: Any = "high" if thinking_level == "high" else "medium"
+            generated = await generate_youtube_shadowing_material(
+                video_id=video_id,
+                preferred_language=eff_lang,
+                thinking_level=eff_thinking,
+            )
+            saved = save_material(generated)
+            return {"video": saved, "cached": False}
+        except GeminiApiError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to generate transcript from YouTube video: {exc}",
+            ) from exc
+
     if req.stream:
         return StreamingResponse(
             generate_transcript_stream(video_id, req.preferredLanguage),
             media_type="application/x-ndjson; charset=utf-8",
-            headers={
-                "Cache-Control": "no-cache, no-transform",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
+            headers=ndjson_headers,
         )
 
     # Non-streaming request: collect stream and return single JSON
