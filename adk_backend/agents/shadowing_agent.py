@@ -171,18 +171,22 @@ def _build_deterministic_coaching(
 ) -> dict[str, Any]:
     """Builds 4-locale deterministic qualitative coaching when LLM is unavailable or partial."""
     locale = normalize_ui_locale(ui_locale)
-    overall = float(det_report["overallScore"])
-    accuracy = float(det_report["accuracyScore"])
-    pronunciation = float(det_report["pronunciationScore"])
-    fluency = float(det_report["fluencyScore"])
-    prosody = float(det_report["prosodyScore"])
-    f0_std = float(det_report.get("f0StdHz", 0.0))
-    f0_std_st = float(det_report.get("f0StdSt", 0.0))
-    pause_count = int(det_report.get("pauseCount", 0))
-    unplanned_pauses = int(det_report.get("unplannedPauseCount", pause_count))
-    is_clipped = bool(det_report.get("isClipped", False))
-    rate_val = float(det_report["speechRateValue"])
-    target_rate = float(det_report["targetRateValue"])
+    dims = det_report.get("dimensions") or {}
+    metrics = det_report.get("metrics") or {}
+    overall = float(det_report.get("overallScore", 0.0))
+    accuracy = float(det_report.get("accuracyScore", dims.get("contentAccuracy", 0.0)))
+    pronunciation = float(det_report.get("pronunciationScore", dims.get("pronunciation", 0.0)))
+    fluency = float(det_report.get("fluencyScore", dims.get("fluency", 0.0)))
+    prosody = float(det_report.get("prosodyScore", dims.get("prosody", 0.0)))
+    f0_std = float(det_report.get("f0StdHz", metrics.get("f0StdHz", 0.0)) or 0.0)
+    f0_std_st = float(det_report.get("f0StdSt", metrics.get("f0StdSt", 0.0)) or 0.0)
+    pause_count = int(det_report.get("pauseCount", metrics.get("pauseCount", 0)) or 0)
+    unplanned_pauses = int(
+        det_report.get("unplannedPauseCount", metrics.get("unplannedPauseCount", pause_count)) or 0
+    )
+    is_clipped = bool(det_report.get("isClipped", metrics.get("isClipped", False)))
+    rate_val = float(det_report.get("speechRateValue", metrics.get("speechRateValue", 0.0)) or 0.0)
+    target_rate = float(det_report.get("targetRateValue", metrics.get("targetRateValue", 135.0)) or 135.0)
     target_text = str(det_report.get("targetText") or "")
     unit = "Moras/min" if language == "ja" else "WPM"
 

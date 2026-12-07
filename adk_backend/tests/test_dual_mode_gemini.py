@@ -956,3 +956,61 @@ def test_banded_dp_stress_alignment_over_250k_cells():
     assert diff["matchedCount"] == 104
     assert diff["substitutedCount"] == 416
     assert any("原本应为" in str(item.get("explanation", "")) for item in diff["baselineWordDiff"])
+
+
+@pytest.mark.asyncio
+async def test_gemini_503_unavailable_not_misclassified_as_private_youtube(monkeypatch):
+    """503 UNAVAILABLE high-demand errors must raise 503 GeminiApiError, not private-video 400."""
+
+    async def fail_503():
+        raise RuntimeError(
+            "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand.', 'status': 'UNAVAILABLE'}}"
+        )
+
+    with pytest.raises(gemini_client.GeminiApiError) as exc_info:
+        await gemini_client.with_gemini_retry(fail_503, max_attempts=1, base_delay_sec=0.01)
+
+    assert not isinstance(exc_info.value, gemini_client.GeminiYouTubeError)
+    assert exc_info.value.status_code == 503
+    assert "high demand" in str(exc_info.value).lower()
+    assert "private" not in str(exc_info.value).lower()
+
+    async def fail_private():
+        raise RuntimeError("400 INVALID_ARGUMENT: private video cannot be accessed")
+
+    with pytest.raises(gemini_client.GeminiYouTubeError) as yt_exc:
+        await gemini_client.with_gemini_retry(fail_private, max_attempts=1, base_delay_sec=0.01)
+    assert yt_exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_youtube_transcription_surfaces_503_without_flash_lite_hallucination(monkeypatch):
+    """If gemini-4-hydrogen hits 503 UNAVAILABLE, YouTube ingestion raises 503 instead of hallucinating via Flash Lite."""
+    called_models: list[str] = []
+
+    async def fake_generate_content(*, model: str, contents: Any, config: Any) -> Any:
+        called_models.append(model)
+        raise RuntimeError("503 UNAVAILABLE high demand")
+
+    async def fake_sleep(_sec: float) -> None:
+        return None
+
+    fake_ai = SimpleNamespace(
+        aio=SimpleNamespace(
+            models=SimpleNamespace(generate_content=fake_generate_content),
+        )
+    )
+    monkeypatch.setattr(gemini_client, "get_ai", lambda: fake_ai)
+    monkeypatch.setattr(gemini_client.asyncio, "sleep", fake_sleep)
+
+    with pytest.raises(gemini_client.GeminiApiError) as exc_info:
+        await gemini_client.generate_youtube_shadowing_material(
+            video_id="rgbqwEyKmm8",
+            preferred_language="ja",
+            thinking_level="high",
+            title="Test JA Video",
+            channel="Test Channel",
+        )
+    assert exc_info.value.status_code == 503
+    assert all(m == "gemini-4-hydrogen" for m in called_models)
+    assert "gemini-3.1-flash-lite" not in called_models

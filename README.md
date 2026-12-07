@@ -333,12 +333,12 @@ Every lesson is saved to your Mac. You can generate lessons when you find intere
 ### 🔄 Dual-Mode AI: Local AI Models (Default) & Gemini Cloud Models
 Start EchoLearning as usual with `./scripts/start_all.sh`. Both local AI engines (**Qwen3.5** + **whisper.cpp** + macOS `say`) start automatically so **Local AI Models** is ready out of the box with zero API keys or internet required.
 
-Want cloud-scale speed, direct YouTube audio understanding, or native-audio coaching? Use the **Model Selection** dropdown right on the **Practice Studio** (or Home) page to switch to **Gemini Cloud Models** anytime:
+Want cloud-scale speed, direct YouTube audio understanding, or native-audio coaching? Use the **Model Selection** dropdown right on the **entry (Home) page** to switch to **Gemini Cloud Models** anytime (and view or manage your saved key in **Settings**):
 
 ```mermaid
 flowchart LR
     Start["🚀 ./scripts/start_all.sh"] --> Default["🏠 Local AI Models (Default)\nQwen3.5 + whisper.cpp + macOS say"]
-    Default -->|"Practice Studio:\nModel Selection"| Switch{"Switch to\nGemini Cloud?"}
+    Default -->|"Home Page:\nModel Selection"| Switch{"Switch to\nGemini Cloud?"}
     Switch -->|"Saved Key Exists"| Reuse["🔑 One-Click: Use Saved API Key\n(AIza••••xxxx)"]
     Switch -->|"First Time / New Key"| Enter["🔐 Enter Gemini API Key\n(Localhost-Only Guard, 0600 file)"]
     Reuse --> Cloud["☁️ Gemini Cloud Models Active"]
@@ -353,6 +353,10 @@ flowchart LR
 | **Live Speech Recognition** | `whisper-server` (pause-aligned chunks) | `gemini-3.5-transcribe-live` (WebSocket, 8× auto-rollover) |
 | **Shadowing Coaching** | Local Qwen3.5 via Google ADK 2.x | `<= 5 min`: `gemini-4-hydrogen` native audio · `> 5 min`: `gemini-3.1-flash-lite` telemetry |
 | **Dictionary & Voice** | Local Qwen3.5 + macOS `say` (`Kyoko` / `Samantha`) | `gemini-3.1-flash-lite` + `gemini-3.8-flash-lite-tts` (`Aoede` / `Kore`) |
+
+> [!TIP]
+> **Cloud High-Demand Protection (`503`):**
+> If Gemini Cloud hits a temporary `503` high-demand spike during YouTube transcription, EchoLearning displays a clear retry / Local-AI message rather than generating a degraded transcript.
 
 > [!NOTE]
 > **Localhost-Only API Key Security:**
@@ -1044,7 +1048,7 @@ YouTubeの字幕は必ずしも完璧ではありません。文章ごとの編�
 ### 🔄 デュアルモードAI：ローカルAI（標準）＆ Gemini Cloud モデルの切り替え
 普段どおり `./scripts/start_all.sh` で起動すると、ローカルAIエンジン（**Qwen3.5** + **whisper.cpp** + macOS `say`）が自動起動し、APIキーやインターネットなしで **Local AI Models** をすぐ利用できます。
 
-さらに高速なクラウド処理やYouTube音声の直接解析・ネイティブ音声コーチングを使いたい場合は、**Practice Studio**（またはホーム画面）の **Model Selection（モデル選択）** ドロップダウンからいつでも **Gemini Cloud Models** へ切り替えられます：
+さらに高速なクラウド処理やYouTube音声の直接解析・ネイティブ音声コーチングを使いたい場合は、**ホーム画面（エントリー画面）**の **Model Selection（モデル選択）** ドロップダウンからいつでも **Gemini Cloud Models** へ切り替えられます（保存済みキーの確認・管理は **Settings** からも行えます）：
 
 | 機能 | Local AI Models（標準・オフライン） | Gemini Cloud Models（任意・APIキー） |
 | :--- | :--- | :--- |
@@ -1053,6 +1057,10 @@ YouTubeの字幕は必ずしも完璧ではありません。文章ごとの編�
 | **リアルタイム音声認識** | `whisper-server`（ポーズ区切り送信） | `gemini-3.5-transcribe-live`（WebSocket・最大8回自動引き継ぎ） |
 | **シャドーイング指導** | ローカルQwen3.5（Google ADK 2.x） | `<= 5分`: `gemini-4-hydrogen` ネイティブ音声 · `> 5分`: `gemini-3.1-flash-lite` |
 | **文脈辞書＆音声読み上げ** | ローカルQwen3.5 + macOS `say`（`Kyoko` / `Samantha`） | `gemini-3.1-flash-lite` + `gemini-3.8-flash-lite-tts`（`Aoede` / `Kore`） |
+
+> [!TIP]
+> **クラウド高負荷時の保護（`503`）：**
+> YouTubeの文字起こし中に Gemini Cloud で一時的な `503` 高負荷スパイクが発生した場合、EchoLearning は品質の低下した文字起こしを生成する代わりに、再試行または Local AI への切り替えを案内する分かりやすいメッセージを表示します。
 
 > [!NOTE]
 > **APIキーのローカルホスト限定セキュリティ：**
@@ -1745,7 +1753,7 @@ YouTube 自動生成的字幕難免會有錯漏。點擊任何句子旁的編輯
 ### 🔄 雙模式 AI：本機 AI（預設）與 Gemini Cloud 自由切換
 一如往常執行 `./scripts/start_all.sh` 啟動後，系統會自動啟動本機 AI 引擎（**Qwen3.5** + **whisper.cpp** + macOS `say`），無需任何 API 金鑰或網路即可立即使用 **Local AI Models**。
 
-若希望體驗雲端高速運算、YouTube 原生音訊解析與原生音訊教練，隨時可透過 **Practice Studio**（或首頁）的 **Model Selection（模型選擇）** 下拉選單切換至 **Gemini Cloud Models**：
+若希望體驗雲端高速運算、YouTube 原生音訊解析與原生音訊教練，隨時可透過**首頁（入口頁面）**的 **Model Selection（模型選擇）** 下拉選單切換至 **Gemini Cloud Models**（亦可隨時在 **Settings** 中檢視或管理金鑰）：
 
 | 功能項目 | Local AI Models（預設離線本機） | Gemini Cloud Models（選用雲端） |
 | :--- | :--- | :--- |
@@ -1754,6 +1762,10 @@ YouTube 自動生成的字幕難免會有錯漏。點擊任何句子旁的編輯
 | **即時語音辨識** | `whisper-server`（靜音停頓分段串流） | `gemini-3.5-transcribe-live`（WebSocket，最多 8 次自動接續） |
 | **跟讀 AI 教練** | 本機 Qwen3.5（透過 Google ADK 2.x） | `<= 5 分鐘`：`gemini-4-hydrogen` 原生音訊 · `> 5 分鐘`：`gemini-3.1-flash-lite` |
 | **字典與發音示範** | 本機 Qwen3.5 + macOS `say`（`Kyoko` / `Samantha`） | `gemini-3.1-flash-lite` + `gemini-3.8-flash-lite-tts`（`Aoede` / `Kore`） |
+
+> [!TIP]
+> **雲端高負載保護（`503`）：**
+> 若 YouTube 轉錄期間 Gemini Cloud 遭遇暫時性 `503` 高負載尖峰，EchoLearning 會顯示清楚的重試／切換回本機 AI 提示訊息，而不會產生降級或殘缺的逐字稿。
 
 > [!NOTE]
 > **本機限定 API 金鑰安全防護：**
@@ -2446,7 +2458,7 @@ YouTube 自带字幕并不总是百分之百准确。只需点击任意句子旁
 ### 🔄 双模式 AI：本地 AI（默认）与 Gemini Cloud 自由切换
 照常运行 `./scripts/start_all.sh` 启动后，系统会自动启动本地 AI 引擎（**Qwen3.5** + **whisper.cpp** + macOS `say`），无需任何 API 密钥或网络即可立即使用 **Local AI Models**。
 
-若希望体验云端高速运算、YouTube 原生音频解析与原生音频教练，随时可通过 **Practice Studio**（或首页）的 **模型选择 (Model Selection)** 下拉菜单切换至 **Gemini Cloud Models**：
+若希望体验云端高速运算、YouTube 原生音频解析与原生音频教练，随时可通过**首页（入口页面）**的 **模型选择 (Model Selection)** 下拉菜单切换至 **Gemini Cloud Models**（也可随时在 **Settings** 中查看或管理密钥）：
 
 | 功能项目 | Local AI Models（默认离线本地） | Gemini Cloud Models（可选云端） |
 | :--- | :--- | :--- |
@@ -2455,6 +2467,10 @@ YouTube 自带字幕并不总是百分之百准确。只需点击任意句子旁
 | **实时语音识别** | `whisper-server`（静音停顿分段流式） | `gemini-3.5-transcribe-live`（WebSocket，最多 8 次自动接续） |
 | **跟读 AI 教练** | 本地 Qwen3.5（通过 Google ADK 2.x） | `<= 5 分钟`：`gemini-4-hydrogen` 原生音频 · `> 5 分钟`：`gemini-3.1-flash-lite` |
 | **词典与发音示范** | 本地 Qwen3.5 + macOS `say`（`Kyoko` / `Samantha`） | `gemini-3.1-flash-lite` + `gemini-3.8-flash-lite-tts`（`Aoede` / `Kore`） |
+
+> [!TIP]
+> **云端高负载保护 (`503`)：**
+> 若 YouTube 转录期间 Gemini Cloud 遇到临时性 `503` 高负载峰值，EchoLearning 会显示清晰的重试或切换至本地 AI 提示信息，而不会生成降级或残缺的文本。
 
 > [!NOTE]
 > **仅限本机的 API 密钥安全防护：**

@@ -120,7 +120,7 @@ def clean_asr_repetitions(text: str) -> str:
 class GeminiApiError(Exception):
     def __init__(self, message: str, status_code: int = 500) -> None:
         super().__init__(message)
-        self.status_code = 500 if status_code in (502, 503, 504) else status_code
+        self.status_code = status_code
 
 
 class GeminiConfigError(GeminiApiError):
@@ -229,8 +229,8 @@ def _extract_status_code(err: BaseException) -> int:
 
 async def with_gemini_retry(
     operation: Callable[[], Awaitable[T]],
-    max_attempts: int = 3,
-    base_delay_sec: float = 0.8,
+    max_attempts: int = 4,
+    base_delay_sec: float = 1.0,
 ) -> T:
     """Retries transient Gemini 429/503/504 errors with exponential backoff + jitter."""
     last_error: BaseException | None = None
@@ -244,6 +244,14 @@ async def with_gemini_retry(
             if not retryable or attempt >= max_attempts:
                 break
             wait_sec = min(8.0, base_delay_sec * (2 ** (attempt - 1)) + random.uniform(0.0, 0.25))
+            logger.warning(
+                "Gemini API transient error (status=%s, attempt=%d/%d); retrying in %.2fs: %s",
+                status,
+                attempt,
+                max_attempts,
+                wait_sec,
+                str(exc)[:240],
+            )
             await asyncio.sleep(wait_sec)
 
     assert last_error is not None
@@ -252,23 +260,41 @@ async def with_gemini_retry(
 
     status = _extract_status_code(last_error)
     raw_msg = str(last_error) or "Unknown Gemini error"
+    logger.warning("Gemini API request failed (status=%s): %s", status, raw_msg[:300])
+
     if status == 429:
         raise GeminiQuotaError(
-            "Gemini API rate limit or daily quota reached. Wait a few seconds and try again."
+            "Gemini API rate limit or daily quota reached (429). Wait a few seconds and try again, "
+            "or switch to Local AI Models in the dropdown."
         ) from last_error
     if status in (401, 403):
         raise GeminiApiError(
             "Gemini API authentication failed. Please verify your Gemini API key.",
             403,
         ) from last_error
-    if re.search(r"private|unlisted|unavailable|cannot access|video.*not found", raw_msg, re.IGNORECASE):
+    if status in (502, 503):
+        raise GeminiApiError(
+            "Gemini cloud model is temporarily experiencing high demand (503 UNAVAILABLE). "
+            "Please wait a moment and try again, or switch to Local AI Models for immediate offline transcription.",
+            503,
+        ) from last_error
+    if status == 504:
+        raise GeminiApiError(
+            "Gemini cloud request timed out (504). Please retry in a moment or switch to Local AI Models.",
+            504,
+        ) from last_error
+    if re.search(
+        r"private\s+video|unlisted|video\s+unavailable|cannot\s+access|age[- ]restricted|video.*not\s+found|invalid\s+youtube|unsupported\s+youtube",
+        raw_msg,
+        re.IGNORECASE,
+    ):
         raise GeminiYouTubeError(
             "This YouTube video appears private, unlisted, age-restricted, or unavailable to Gemini. "
             "Try a public YouTube video.",
             400,
         ) from last_error
 
-    safe_status = status if status >= 400 and status not in (502, 503, 504) else 500
+    safe_status = status if status >= 400 else 500
     raise GeminiApiError(f"Gemini request failed: {raw_msg}", safe_status) from last_error
 
 
@@ -468,18 +494,22 @@ async def generate_youtube_shadowing_material(
         ]
     )
 
+    youtube_contents = [
+        types.Content(
+            role="user",
+            parts=[
+                types.Part(file_data=types.FileData(file_uri=watch_url)),
+                types.Part.from_text(text=prompt),
+            ],
+        )
+    ]
+
+    # Do NOT fall back to gemini-3.1-flash-lite for YouTube audio transcription:
+    # Flash Lite hallucinates/truncates long YouTube audio. Surface 503 cleanly instead.
     response = await with_gemini_retry(
         lambda: ai.aio.models.generate_content(
             model=GEMINI_HYDROGEN_MODEL,
-            contents=[
-                types.Content(
-                    role="user",
-                    parts=[
-                        types.Part(file_data=types.FileData(file_uri=watch_url)),
-                        types.Part.from_text(text=prompt),
-                    ],
-                )
-            ],
+            contents=youtube_contents,
             config=types.GenerateContentConfig(
                 # NOTE: gemini-4-hydrogen uses default sampling; NEVER pass temperature/top_p/top_k
                 media_resolution=types.MediaResolution.MEDIA_RESOLUTION_LOW,
@@ -518,9 +548,11 @@ async def generate_youtube_shadowing_material(
     for idx, raw_seg in enumerate(raw_segments):
         if not isinstance(raw_seg, dict):
             continue
-        text = str(raw_seg.get("original_text") or "").strip()
-        if not text:
+        raw_original = str(raw_seg.get("original_text") or "").strip()
+        if not raw_original:
             continue
+        # Strip any accidental inline furigana from original_text (keep furigana in its dedicated field)
+        text = INLINE_FURIGANA_RE.sub(r"\1", raw_original).strip() or raw_original
         start_time = round(max(0.0, float(raw_seg.get("start_ms") or 0) / 1000.0), 2)
         end_raw = float(raw_seg.get("end_ms") or 0) / 1000.0
         end_time = round(end_raw if end_raw > start_time + 0.3 else start_time + 4.0, 2)
