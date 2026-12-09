@@ -118,13 +118,13 @@ export const VocabularyVaultView: React.FC<VocabularyVaultViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Unboxed Header matching Vocabulary.png */}
+      {/* Header */}
       <div className="space-y-3">
         <div>
-          <h1 className="echo-page-title text-slate-900">
+          <h1 className="echo-page-title text-[#f1f5f9]">
             {vocabLabels.title[localeIndex]}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-3xl">
+          <p className="text-xs sm:text-sm text-[#94a3b8] mt-1 max-w-3xl">
             {vocabLabels.subtitle[localeIndex]}
           </p>
         </div>
@@ -145,23 +145,26 @@ export const VocabularyVaultView: React.FC<VocabularyVaultViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <search className="relative">
+              <Search
+                className="w-3.5 h-3.5 text-[#94a3b8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
               <input
-                type="text"
+                type="search"
                 aria-label="Search saved vocabulary"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={vocabLabels.searchPlaceholder[localeIndex]}
-                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-sky-600 min-w-[200px]"
+                className="pl-9 pr-3 py-1.5 text-xs bg-[#090b12] text-[#f1f5f9] placeholder:text-[#94a3b8]/70 border border-[#2d3142] rounded-xl focus:border-[#00e5ff] min-w-[200px]"
               />
-            </div>
+            </search>
 
             <button
               type="button"
               onClick={onExportCsv}
               disabled={items.length === 0}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 px-4 py-2 bg-[#00e5ff] hover:bg-[#38ecff] text-[#090b12] text-xs font-semibold rounded-full transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 shadow-[0_0_16px_rgba(0,229,255,0.2)]"
             >
               <Download className="w-3.5 h-3.5" />
               <span>
@@ -173,11 +176,11 @@ export const VocabularyVaultView: React.FC<VocabularyVaultViewProps> = ({
       </div>
 
       {filtered.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
-          <p className="text-sm font-semibold text-slate-800">
+        <div className="bg-[#11131c] border border-[#2d3142] rounded-2xl p-10 text-center space-y-2">
+          <p className="text-sm font-semibold text-[#f1f5f9]">
             {vocabLabels.emptyTitle[localeIndex]}
           </p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
+          <p className="text-xs text-[#94a3b8] max-w-md mx-auto">
             {vocabLabels.emptyDesc[localeIndex]}
           </p>
         </div>
@@ -186,11 +189,11 @@ export const VocabularyVaultView: React.FC<VocabularyVaultViewProps> = ({
           {filtered.map((item) => (
             <article
               key={item.id}
-              className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3 min-w-0"
+              className="bg-[#11131c] border border-[#2d3142] hover:border-[#00e5ff]/50 rounded-2xl p-4 flex flex-col justify-between gap-3 min-w-0 transition-colors"
             >
               <div className="space-y-2.5 min-w-0">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="text-xs text-slate-500 font-medium break-words">
+                  <div className="text-xs text-[#94a3b8] font-medium break-words">
                     {item.language === 'ja' ? 'Japanese · 日本語' : 'English'} · {item.partOfSpeech}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -200,12 +203,12 @@ export const VocabularyVaultView: React.FC<VocabularyVaultViewProps> = ({
                       disabled={playingId === item.id}
                       aria-label={`Listen to ${item.word}`}
                       title="Listen to pronunciation"
-                      className="p-1.5 text-slate-600 hover:text-sky-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center p-1.5 text-[#00e5ff] hover:bg-[#232634] rounded-full transition-colors cursor-pointer"
                     >
                       {playingId === item.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
+                        <Loader2 className="w-4 h-4 animate-spin text-[#00e5ff]" aria-hidden="true" />
                       ) : (
-                        <Volume2 className="w-4 h-4" />
+                        <Volume2 className="w-4 h-4" aria-hidden="true" />
                       )}
                     </button>
                     <button
@@ -213,49 +216,49 @@ export const VocabularyVaultView: React.FC<VocabularyVaultViewProps> = ({
                       onClick={() => onRemoveItem(item.id)}
                       aria-label={`Remove ${item.word} from Vault`}
                       title="Remove from Vault"
-                      className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center p-1.5 text-[#94a3b8] hover:text-[#fb7185] hover:bg-[#2d121b] rounded-full transition-colors cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
 
-                {/* Inset word & phonetic surface matching Vocabulary.png */}
-                <div className="bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2.5 min-w-0">
-                  <h3 className="text-base font-bold text-slate-900 flex flex-wrap items-baseline gap-2 break-words">
+                {/* Inset word & phonetic surface */}
+                <div className="bg-[#191b25] border border-[#2d3142] rounded-xl px-3 py-2.5 min-w-0">
+                  <h3 className="text-base font-bold text-[#f1f5f9] flex flex-wrap items-baseline gap-2 break-words">
                     <span>{item.word}</span>
                     {item.reading && (
-                      <span className="text-xs font-normal text-sky-700">
+                      <span className="text-xs font-normal text-[#00e5ff]">
                         【{item.reading}】
                       </span>
                     )}
                     {item.ipa && (
-                      <span className="text-xs font-mono-tabular text-slate-500">
+                      <span className="text-xs font-mono-tabular text-[#94a3b8]">
                         {item.ipa}
                       </span>
                     )}
                   </h3>
                 </div>
 
-                {/* Inset contextual meaning box matching Vocabulary.png */}
-                <p className="text-xs sm:text-sm text-slate-800 leading-relaxed bg-sky-50/70 px-3 py-2.5 rounded-lg border border-sky-100 break-words">
+                {/* Inset contextual meaning box */}
+                <p className="text-xs sm:text-sm text-[#f1f5f9] leading-relaxed bg-[#090b12] px-3 py-2.5 rounded-xl border border-[#2d3142] break-words">
                   {item.contextualMeaning}
                 </p>
 
-                <div className="text-xs text-slate-600 break-words">
-                  <span className="font-medium text-slate-700 block mb-0.5">Example:</span>
+                <div className="text-xs text-[#94a3b8] break-words">
+                  <span className="font-medium text-[#e2e8f0] block mb-0.5">Example:</span>
                   <span>"{item.sourceSentence}"</span>
                 </div>
               </div>
 
-              <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <div className="pt-2.5 border-t border-[#1e2230] flex flex-wrap items-center justify-between gap-2 text-xs text-[#94a3b8]">
                 <span className="truncate max-w-[220px]" title={item.videoTitle}>
                   {item.videoTitle}
                 </span>
                 <button
                   type="button"
                   onClick={() => onJumpToVideoSegment(item.videoId, item.timestampSec)}
-                  className="text-sky-700 hover:text-sky-900 font-mono-tabular font-medium flex items-center gap-1 cursor-pointer shrink-0"
+                  className="text-[#00e5ff] hover:text-[#38ecff] font-mono-tabular font-medium flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Play className="w-3 h-3" />
                   <span>Jump to {formatTimestamp(item.timestampSec)}</span>
@@ -330,13 +333,13 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Unboxed Header matching History.png */}
+      {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="echo-page-title text-slate-900">
+          <h1 className="echo-page-title text-[#f1f5f9]">
             {historyLabels.title[localeIndex]}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">
+          <p className="text-xs sm:text-sm text-[#94a3b8] mt-1 max-w-2xl">
             {historyLabels.subtitle[localeIndex]}
           </p>
         </div>
@@ -344,14 +347,14 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
         {nonDemoReports.length > 0 && (
           <div className="flex items-center gap-6 text-xs">
             <div>
-              <span className="text-slate-500 block">Sessions</span>
-              <span className="text-lg font-bold font-mono-tabular text-slate-900">
+              <span className="text-[#94a3b8] block">Sessions</span>
+              <span className="text-lg font-bold font-mono-tabular text-[#f1f5f9]">
                 {nonDemoReports.length}
               </span>
             </div>
             <div>
-              <span className="text-slate-500 block">Avg Score</span>
-              <span className="text-lg font-bold font-mono-tabular text-sky-700">
+              <span className="text-[#94a3b8] block">Avg Score</span>
+              <span className="text-lg font-bold font-mono-tabular text-[#00e5ff]">
                 {avgScore}/100
               </span>
             </div>
@@ -374,11 +377,11 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
       </div>
 
       {visibleReports.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
-          <p className="text-sm font-semibold text-slate-800">
+        <div className="bg-[#11131c] border border-[#2d3142] rounded-2xl p-10 text-center space-y-2">
+          <p className="text-sm font-semibold text-[#f1f5f9]">
             {historyLabels.emptyTitle[localeIndex]}
           </p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
+          <p className="text-xs text-[#94a3b8] max-w-md mx-auto">
             {historyLabels.emptyDesc[localeIndex]}
           </p>
         </div>
@@ -387,12 +390,12 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
           {visibleReports.map((rep) => (
             <article
               key={rep.id}
-              className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 min-w-0"
+              className="bg-[#11131c] border border-[#2d3142] hover:border-[#00e5ff]/50 rounded-2xl p-4 sm:p-5 space-y-3 min-w-0 transition-colors"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#94a3b8]">
+                    <Clock className="w-3.5 h-3.5 text-[#00e5ff] shrink-0" />
                     <span>{new Date(rep.createdAt).toLocaleString()}</span>
                     <span aria-hidden="true">·</span>
                     <span>{rep.language === 'ja' ? 'Japanese (日本語)' : 'English'}</span>
@@ -401,11 +404,11 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
                       {rep.mode === 'listen_repeat' ? 'Listen-Then-Repeat' : 'Simultaneous'}
                     </span>
                   </div>
-                  <h3 className="text-base font-bold text-slate-900 break-words">
+                  <h3 className="text-base font-bold text-[#f1f5f9] break-words">
                     {rep.videoTitle}
                   </h3>
                   {rep.channel && (
-                    <p className="text-xs text-slate-500">{rep.channel}</p>
+                    <p className="text-xs text-[#94a3b8]">{rep.channel}</p>
                   )}
                 </div>
 
@@ -414,41 +417,49 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
                   onClick={() => onDeleteReport(rep.id)}
                   aria-label={`Delete report for ${rep.videoTitle}`}
                   title="Delete session report"
-                  className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center p-1.5 text-[#94a3b8] hover:text-[#fb7185] hover:bg-[#2d121b] rounded-full transition-colors cursor-pointer shrink-0"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
                 <div className="flex flex-wrap items-center gap-4 text-xs font-mono-tabular">
                   <div>
-                    <span className="text-slate-400 block text-[11px]">Overall</span>
-                    <span className="font-bold text-slate-900 text-lg">
+                    <span className="text-[#94a3b8] block text-[11px]">Overall</span>
+                    <span
+                      className={`font-bold text-lg ${
+                        rep.overallScore >= 88
+                          ? 'text-[#a3e635]'
+                          : rep.overallScore >= 72
+                          ? 'text-[#00e5ff]'
+                          : 'text-[#fbbf24]'
+                      }`}
+                    >
                       {Math.round(rep.overallScore)}%
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px]">Content</span>
-                    <span className="text-slate-700 text-sm font-semibold">
+                    <span className="text-[#94a3b8] block text-[11px]">Content</span>
+                    <span className="text-[#f1f5f9] text-sm font-semibold">
                       {Math.round(rep.dimensions.contentAccuracy)}%
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px]">Pronunc.</span>
-                    <span className="text-slate-700 text-sm font-semibold">
+                    <span className="text-[#94a3b8] block text-[11px]">Pronunc.</span>
+                    <span className="text-[#f1f5f9] text-sm font-semibold">
                       {Math.round(rep.dimensions.pronunciation)}%
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px]">Fluency</span>
-                    <span className="text-slate-700 text-sm font-semibold">
+                    <span className="text-[#94a3b8] block text-[11px]">Fluency</span>
+                    <span className="text-[#f1f5f9] text-sm font-semibold">
                       {Math.round(rep.dimensions.fluency)}%
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[11px]">Prosody</span>
-                    <span className="text-slate-700 text-sm font-semibold">
+                    <span className="text-[#94a3b8] block text-[11px]">Prosody</span>
+                    <span className="text-[#f1f5f9] text-sm font-semibold">
                       {Math.round(rep.dimensions.prosody)}%
                     </span>
                   </div>
@@ -457,7 +468,7 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectReportForReview(rep)}
-                  className="px-3.5 py-2 text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-4 py-2 text-xs font-semibold bg-[#00e5ff] hover:bg-[#38ecff] text-[#090b12] rounded-full transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-[0_0_14px_rgba(0,229,255,0.2)]"
                 >
                   {historyLabels.openAndRetry[localeIndex]}
                 </button>

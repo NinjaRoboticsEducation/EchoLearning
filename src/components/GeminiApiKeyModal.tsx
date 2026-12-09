@@ -340,6 +340,12 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
       ref={dialogRef}
       aria-labelledby="gemini-key-modal-title"
       className="!w-[min(520px,94vw)]"
+      {...({ closedby: isSubmitting ? 'none' : 'any' } as Record<string, string>)}
+      onClose={() => {
+        if (!isSubmitting) {
+          handleClose();
+        }
+      }}
       onCancel={(e) => {
         if (isSubmitting) {
           e.preventDefault();
@@ -362,14 +368,14 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-2.5 min-w-0">
-            <div className="p-2 rounded-lg bg-[#332b57] border border-[#c3bbff]/30 shrink-0 mt-0.5">
-              <Sparkles className="w-4 h-4 text-[#c3bbff]" />
+            <div className="p-2 rounded-xl bg-[#0c2430] border border-[#155e75] shrink-0 mt-0.5">
+              <Sparkles className="w-4 h-4 text-[#00e5ff]" />
             </div>
             <div className="min-w-0">
-              <h1 id="gemini-key-modal-title" className="text-base sm:text-lg font-bold text-[#eef1fa]">
+              <h1 id="gemini-key-modal-title" className="text-base sm:text-lg font-bold text-[#f1f5f9]">
                 {copy.title}
               </h1>
-              <p className="text-xs text-[#b8c1d4] !my-1 leading-relaxed">
+              <p className="text-xs text-[#94a3b8] !my-1 leading-relaxed">
                 {copy.subtitle}
               </p>
             </div>
@@ -380,36 +386,36 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
             disabled={isSubmitting}
             onClick={handleClose}
             aria-label={copy.closeLabel}
-            className="!p-1.5 text-[#b8c1d4] hover:text-white hover:bg-[#332b57] rounded-lg cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center !p-1.5 text-[#94a3b8] hover:text-[#f1f5f9] hover:bg-[#232634] rounded-full cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Saved Key Card */}
         {isConfigured && (
-          <div className="p-3.5 rounded-lg bg-[#151925] border border-[#235c47] space-y-3">
+          <div className="p-3.5 rounded-xl bg-[#090b12] border border-[#365314] space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#6ee7b7]">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#a3e635]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>{copy.savedKeyBadge}</span>
               </div>
-              <span className="text-[11px] text-[#b8c1d4]">
+              <span className="text-[11px] text-[#94a3b8]">
                 {keySource === 'env' ? copy.sourceEnv : copy.sourceSaved}
               </span>
             </div>
 
             {keyMask && (
-              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-md bg-[#1e2331] border border-[#3d465c] font-mono-tabular text-xs text-[#eef1fa]">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#191b25] border border-[#2d3142] font-mono-tabular text-xs text-[#f1f5f9]">
                 <span className="flex items-center gap-2 truncate">
-                  <KeyRound className="w-3.5 h-3.5 text-[#c3bbff] shrink-0" />
+                  <KeyRound className="w-3.5 h-3.5 text-[#00e5ff] shrink-0" />
                   <span className="truncate">{keyMask}</span>
                 </span>
               </div>
             )}
 
             {keySource === 'env' && (
-              <p className="text-[11px] text-[#b8c1d4] !my-0 leading-relaxed">
+              <p className="text-[11px] text-[#94a3b8] !my-0 leading-relaxed">
                 {copy.envFallbackNote}
               </p>
             )}
@@ -437,7 +443,7 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
                   setErrorMsg(null);
                   setShowKeyInput((prev) => !prev);
                 }}
-                className="text-xs bg-[#262d40] hover:bg-[#323b52] text-[#eef1fa] border border-[#525a6d] cursor-pointer"
+                className="text-xs bg-[#191b25] hover:bg-[#232634] text-[#f1f5f9] border border-[#2d3142] rounded-full cursor-pointer"
               >
                 {showKeyInput ? copy.hideReplaceToggle : copy.enterReplaceToggle}
               </button>
@@ -447,7 +453,7 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleClearKey}
-                  className="text-xs bg-[#351620] hover:bg-[#491e2b] text-[#fda4af] border border-[#78273c] flex items-center gap-1 cursor-pointer ml-auto"
+                  className="text-xs bg-[#2d121b] hover:bg-[#4c1628] text-[#fda4af] border border-[#881337] rounded-full flex items-center gap-1 cursor-pointer ml-auto"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>{isSubmitting ? copy.clearingBtn : copy.clearSavedBtn}</span>
@@ -459,11 +465,11 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
 
         {/* Enter / Replace Key Form */}
         {showKeyInput && (
-          <form onSubmit={handleSaveKey} className="p-3.5 rounded-lg bg-[#151925] border border-[#525a6d] space-y-3">
+          <form onSubmit={handleSaveKey} className="p-3.5 rounded-xl bg-[#090b12] border border-[#2d3142] space-y-3">
             <div className="space-y-1.5">
               <label
                 htmlFor="gemini-api-key-input"
-                className="block text-xs font-semibold text-[#eef1fa]"
+                className="block text-xs font-semibold text-[#f1f5f9]"
               >
                 {copy.apiKeyLabel}
               </label>
@@ -478,15 +484,19 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
                   disabled={isSubmitting}
                   onChange={(e) => setApiKeyValue(e.target.value)}
                   placeholder={copy.apiKeyPlaceholder}
-                  className="w-full px-3 py-2 pr-10 text-xs font-mono-tabular bg-[#1e2331] text-[#eef1fa] border border-[#525a6d] rounded-lg focus:outline-none focus:border-[#c3bbff]"
+                  className="w-full px-3 py-2 pr-12 text-xs font-mono-tabular bg-[#191b25] text-[#f1f5f9] border border-[#2d3142] rounded-xl focus:border-[#00e5ff]"
                 />
                 <button
                   type="button"
                   onClick={() => setRevealKey((prev) => !prev)}
                   aria-label={revealKey ? copy.hideKeyLabel : copy.showKeyLabel}
-                  className="absolute right-2 !p-1 text-[#b8c1d4] hover:text-[#eef1fa] cursor-pointer"
+                  className="inline-flex items-center justify-center absolute right-1 !p-1 text-[#94a3b8] hover:text-[#f1f5f9] rounded-full cursor-pointer"
                 >
-                  {revealKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {revealKey ? (
+                    <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
                 </button>
               </div>
             </div>
@@ -496,7 +506,7 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleClose}
-                className="text-xs bg-[#262d40] hover:bg-[#323b52] text-[#eef1fa] border border-[#525a6d] cursor-pointer"
+                className="text-xs bg-[#191b25] hover:bg-[#232634] text-[#f1f5f9] border border-[#2d3142] rounded-full cursor-pointer"
               >
                 {copy.cancelBtn}
               </button>
@@ -521,16 +531,16 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
         {errorMsg && (
           <div
             role="alert"
-            className="p-3 rounded-lg bg-[#351620] border border-[#78273c] text-xs text-[#fecdd3] flex items-start gap-2 leading-relaxed"
+            className="p-3 rounded-xl bg-[#2d121b] border border-[#881337] text-xs text-[#fda4af] flex items-start gap-2 leading-relaxed"
           >
-            <ShieldAlert className="w-4 h-4 text-[#fda4af] shrink-0 mt-0.5" />
+            <ShieldAlert className="w-4 h-4 text-[#fb7185] shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {/* Active Gemini Cloud Routing Summary */}
-        <div className="p-3 rounded-lg bg-[#151925] border border-[#3d465c] space-y-1 text-[11px] text-[#b8c1d4]">
-          <div className="font-semibold text-[#eef1fa]">{copy.modelsRoutingTitle}</div>
+        <div className="p-3 rounded-xl bg-[#090b12] border border-[#2d3142] space-y-1 text-[11px] text-[#94a3b8]">
+          <div className="font-semibold text-[#f1f5f9]">{copy.modelsRoutingTitle}</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 font-mono-tabular">
             <span>YouTube / Audio: {routingModels?.youtube || 'gemini-4-hydrogen'}</span>
             <span>Live ASR: {routingModels?.liveAsr || 'gemini-3.5-transcribe-live'}</span>
@@ -539,7 +549,7 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
           </div>
         </div>
 
-        <p className="text-[11px] text-[#9da8c0] !my-0 leading-relaxed">
+        <p className="text-[11px] text-[#94a3b8] !my-0 leading-relaxed">
           {copy.securityNote}
         </p>
       </div>

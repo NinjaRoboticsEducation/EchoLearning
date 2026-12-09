@@ -143,7 +143,7 @@ exec "$LLAMA_BIN" \
   --alias "$MODEL_ALIAS" \
   --host 127.0.0.1 \
   --port 8080 \
-  --ctx-size 8192 \
+  --ctx-size 65536 \
   --threads "$THREADS" \
   --threads-batch "$THREADS" \
   --jinja \

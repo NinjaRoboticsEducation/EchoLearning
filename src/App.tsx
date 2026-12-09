@@ -338,6 +338,7 @@ export default function App() {
   const [isShuttingDown, setIsShuttingDown] = useState(false);
   const [serverStopped, setServerStopped] = useState(false);
   const [shutdownError, setShutdownError] = useState<string | null>(null);
+  const shutdownPointerDownOutsideRef = useRef(false);
 
   const reportSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -1456,7 +1457,7 @@ export default function App() {
               setShowShutdownConfirm(true);
             }}
             aria-label="Shut down EchoLearning"
-            className="px-2.5 py-1.5 rounded-lg hover:bg-slate-800/70 transition-colors cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-1.5 rounded-full bg-[#090b12] border border-[#2d3142] text-[#94a3b8] hover:text-[#fb7185] hover:border-[#881337] hover:bg-[#2d121b] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Power aria-hidden="true" />
             <span className="shutdown-label font-semibold text-xs">
@@ -1472,7 +1473,39 @@ export default function App() {
             if (node && !node.open) node.showModal();
           }}
           aria-labelledby="shutdown-title"
-          onCancel={() => !isShuttingDown && setShowShutdownConfirm(false)}
+          {...({ closedby: isShuttingDown ? 'none' : 'any' } as Record<string, string>)}
+          onCancel={(e) => {
+            if (isShuttingDown) {
+              e.preventDefault();
+              return;
+            }
+            setShowShutdownConfirm(false);
+          }}
+          onClose={() => {
+            if (!isShuttingDown) {
+              setShowShutdownConfirm(false);
+            }
+          }}
+          onPointerDown={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            shutdownPointerDownOutsideRef.current =
+              e.clientX < rect.left ||
+              e.clientX > rect.right ||
+              e.clientY < rect.top ||
+              e.clientY > rect.bottom;
+          }}
+          onPointerUp={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const isOutside =
+              e.clientX < rect.left ||
+              e.clientX > rect.right ||
+              e.clientY < rect.top ||
+              e.clientY > rect.bottom;
+            if (shutdownPointerDownOutsideRef.current && isOutside && !isShuttingDown) {
+              setShowShutdownConfirm(false);
+            }
+            shutdownPointerDownOutsideRef.current = false;
+          }}
         >
           <h2 id="shutdown-title" className="text-lg font-bold">
             {uiCopy.shutdownTitle[localeIndex]}
@@ -1488,7 +1521,7 @@ export default function App() {
               type="button"
               disabled={isShuttingDown}
               onClick={() => setShowShutdownConfirm(false)}
-              className="px-3.5 py-2 text-xs bg-slate-800 text-slate-200 rounded-lg cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold bg-[#191b25] hover:bg-[#232634] text-[#f1f5f9] border border-[#2d3142] rounded-full cursor-pointer"
             >
               {uiCopy.cancel[localeIndex]}
             </button>
@@ -1497,9 +1530,9 @@ export default function App() {
               type="button"
               disabled={isShuttingDown}
               onClick={handleConfirmShutdown}
-              className="echo-primary text-xs cursor-pointer flex items-center gap-1.5"
+              className="px-4 py-2 text-xs font-semibold bg-[#fb7185] hover:bg-[#fda4af] text-[#090b12] rounded-full cursor-pointer flex items-center gap-1.5"
             >
-              {isShuttingDown && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {isShuttingDown && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
               <span>{uiCopy.shutdownConfirm[localeIndex]}</span>
             </button>
           </div>
@@ -1595,7 +1628,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setShowGeminiKeyModal(true)}
-                        className="px-2.5 py-2 text-xs font-semibold bg-[#151925] text-[#c3bbff] border border-[#525a6d] hover:border-[#c3bbff] rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                        className="px-3 py-2 text-xs font-semibold bg-[#090b12] text-[#00e5ff] border border-[#2d3142] hover:border-[#00e5ff] hover:bg-[#232634] rounded-full flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
                         <span>
@@ -1638,7 +1671,7 @@ export default function App() {
                         )}
                       </select>
                       {isSwitchingModel && (
-                        <Loader2 className="w-4 h-4 animate-spin text-sky-400 shrink-0" />
+                        <Loader2 className="w-4 h-4 animate-spin text-[#00e5ff] shrink-0" />
                       )}
                     </div>
                   </div>
@@ -1683,9 +1716,9 @@ export default function App() {
                         {transcriptProgressPct}%
                       </span>
                     </div>
-                    <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-[#090b12] border border-[#2d3142] rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-sky-400 transition-all duration-300"
+                        className="h-full bg-[#00e5ff] rounded-full transition-all duration-300"
                         style={{ width: `${Math.max(8, transcriptProgressPct)}%` }}
                       />
                     </div>
@@ -1712,14 +1745,14 @@ export default function App() {
             {customVideos.length > 0 && (
               <section className="max-w-3xl mx-auto space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-white text-[#ffffff]! flex items-center gap-2">
-                    <FolderOpen className="w-4 h-4 text-sky-400" />
+                  <h2 className="text-sm font-bold text-[#f1f5f9] flex items-center gap-2">
+                    <FolderOpen className="w-4 h-4 text-[#00e5ff]" />
                     <span>{uiCopy.savedTitle[localeIndex]}</span>
                   </h2>
                   <button
                     type="button"
                     onClick={async () => setCustomVideos(await fetchMaterialsFromApi())}
-                    className="text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1 cursor-pointer"
+                    className="text-xs text-[#94a3b8] hover:text-[#f1f5f9] flex items-center gap-1 cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Refresh</span>
@@ -1730,25 +1763,25 @@ export default function App() {
                   {customVideos.map((video) => (
                     <div
                       key={video.videoId}
-                      className="echo-panel flex items-start justify-between gap-3 hover:border hover:border-sky-400/50 transition-colors"
+                      className="echo-panel flex items-start justify-between gap-3 hover:border-[#00e5ff]/60 hover:bg-[#191b25] transition-colors"
                     >
                       <button
                         type="button"
                         disabled={isLoadingTranscript}
                         onClick={() => handleOpenSavedMaterial(video)}
-                        className="text-left min-w-0 flex-1 space-y-1 cursor-pointer"
+                        className="text-left min-w-0 flex-1 space-y-1.5 cursor-pointer"
                       >
-                        <div className="text-xs text-slate-400 flex items-center gap-2">
-                          <span className="uppercase font-semibold text-sky-400">
+                        <div className="text-xs text-[#94a3b8] flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-full bg-[#0c2430] border border-[#155e75] uppercase font-semibold text-[#22d3ee]">
                             {video.language === 'ja' ? 'JA 日本語' : 'EN'}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>{video.segments?.length || 0} lines</span>
+                          <span className="font-mono-tabular">{video.segments?.length || 0} lines</span>
                         </div>
-                        <div className="text-sm font-bold text-white text-[#ffffff]! line-clamp-2 break-words">
+                        <div className="text-sm font-bold text-[#f1f5f9] line-clamp-2 break-words">
                           {video.title}
                         </div>
-                        <div className="text-xs text-slate-400 truncate">
+                        <div className="text-xs text-[#94a3b8] truncate">
                           {video.channel}
                         </div>
                       </button>
@@ -1759,9 +1792,9 @@ export default function App() {
                         onClick={async () =>
                           setCustomVideos(await deleteMaterialFromApi(video.videoId))
                         }
-                        className="p-1.5 text-slate-400 hover:text-red-400 rounded-lg cursor-pointer shrink-0"
+                        className="inline-flex items-center justify-center p-1.5 text-[#94a3b8] hover:text-[#fb7185] hover:bg-[#2d121b] rounded-full cursor-pointer shrink-0 transition-colors"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
                     </div>
                   ))}
@@ -1793,9 +1826,9 @@ export default function App() {
         {activeTab === 'studio' && currentVideo && (
           <div className="space-y-4">
             {/* Video Metadata */}
-            <div className="flex flex-wrap items-start justify-between gap-3 px-1 text-xs text-[#b8c1d4]">
+            <div className="flex flex-wrap items-start justify-between gap-3 px-1 text-xs text-[#94a3b8]">
               <div className="min-w-0 flex-1 space-y-0.5">
-                <h1 className="echo-video-title text-[#eef1fa] break-words">
+                <h1 className="echo-video-title text-[#f1f5f9] break-words">
                   {currentVideo.title}
                 </h1>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1895,7 +1928,7 @@ export default function App() {
                 {evaluationError && (
                   <div
                     role="alert"
-                    className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700"
+                    className="p-3 bg-[#2d121b] border border-[#881337] rounded-xl text-xs text-[#fda4af]"
                   >
                     {evaluationError}
                   </div>
@@ -2043,25 +2076,25 @@ export default function App() {
         {/* SETTINGS */}
         {activeTab === 'settings' && (
           <section className="space-y-4">
-            <h1 className="echo-page-title text-[#eef1fa]">{navigation.settings[localeIndex]}</h1>
+            <h1 className="echo-page-title text-[#f1f5f9]">{navigation.settings[localeIndex]}</h1>
 
             {/* Dual-Mode AI Providers & Gemini Cloud Card */}
             <section className="echo-panel space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="mb-0! flex items-center gap-2 text-[#eef1fa]">
-                  <Sparkles className="w-5 h-5 text-[#c3bbff]" />
+                <h2 className="mb-0! flex items-center gap-2 text-[#f1f5f9]">
+                  <Sparkles className="w-5 h-5 text-[#00e5ff]" />
                   <span>{uiCopy.aiProvidersTitle[localeIndex]}</span>
                 </h2>
-                <span className="px-2.5 py-1 rounded-md bg-[#151925] border border-[#525a6d] text-xs font-semibold text-[#c3bbff]">
+                <span className="px-3 py-1 rounded-full bg-[#0c2430] border border-[#155e75] text-xs font-semibold text-[#22d3ee]">
                   Active: {activeProvider === 'gemini_cloud' ? 'Gemini Cloud' : 'Local AI'}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Local AI Models Column */}
-                <div className="p-3.5 bg-[#151925] border border-[#525a6d] rounded-lg space-y-2.5">
+                <div className="p-3.5 bg-[#191b25] border border-[#2d3142] rounded-xl space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[#eef1fa]">
+                    <span className="text-sm font-semibold text-[#f1f5f9]">
                       Local AI Models (Qwen3.5 + Whisper)
                     </span>
                     {activeProvider !== 'local' && (
@@ -2069,7 +2102,7 @@ export default function App() {
                         type="button"
                         disabled={isUpdatingSettings}
                         onClick={() => void handleToggleSetting({ ai_provider: 'local' })}
-                        className="px-2.5 py-1 text-xs font-semibold bg-[#262d40] hover:bg-[#323b52] text-[#eef1fa] border border-[#525a6d] rounded-md cursor-pointer"
+                        className="px-3 py-1 text-xs font-semibold bg-[#090b12] hover:bg-[#232634] text-[#f1f5f9] border border-[#2d3142] hover:border-[#00e5ff] rounded-full cursor-pointer transition-colors"
                       >
                         Switch to Local
                       </button>
@@ -2079,7 +2112,7 @@ export default function App() {
                   <div className="space-y-1.5">
                     <label
                       htmlFor="settings-local-model-select"
-                      className="block text-xs text-[#b8c1d4]"
+                      className="block text-xs text-[#94a3b8]"
                     >
                       Active Local Qwen3.5 GGUF Model
                     </label>
@@ -2110,7 +2143,7 @@ export default function App() {
                         )}
                       </select>
                       {isSwitchingModel && (
-                        <Loader2 className="w-4 h-4 animate-spin text-[#c3bbff] shrink-0" />
+                        <Loader2 className="w-4 h-4 animate-spin text-[#00e5ff] shrink-0" />
                       )}
                     </div>
                     {modelError && (
@@ -2122,14 +2155,16 @@ export default function App() {
                 </div>
 
                 {/* Gemini Cloud Models Column */}
-                <div className="p-3.5 bg-[#151925] border border-[#525a6d] rounded-lg space-y-2.5">
+                <div className="p-3.5 bg-[#191b25] border border-[#2d3142] rounded-xl space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[#eef1fa]">
+                    <span className="text-sm font-semibold text-[#f1f5f9]">
                       Gemini Cloud Models
                     </span>
                     <span
-                      className={`text-xs font-semibold ${
-                        systemStatus?.geminiConfigured ? 'text-[#6ee7b7]' : 'text-[#fcd34d]'
+                      className={`px-2.5 py-0.5 rounded-full border text-xs font-semibold ${
+                        systemStatus?.geminiConfigured
+                          ? 'bg-[#142912] border-[#365314] text-[#a3e635]'
+                          : 'bg-[#2b1f0e] border-[#713f12] text-[#fbbf24]'
                       }`}
                     >
                       {systemStatus?.geminiConfigured
@@ -2167,7 +2202,7 @@ export default function App() {
                     </select>
                   </div>
 
-                  <div className="text-[11px] font-mono-tabular text-[#b8c1d4]">
+                  <div className="text-[11px] font-mono-tabular text-[#94a3b8]">
                     {(systemStatus?.geminiModels?.youtube || 'gemini-4-hydrogen')} ·{' '}
                     {(systemStatus?.geminiModels?.liveAsr || 'gemini-3.5-transcribe-live')} ·{' '}
                     {(systemStatus?.geminiModels?.dictionary || 'gemini-3.1-flash-lite')}
@@ -2179,18 +2214,18 @@ export default function App() {
             <div className="echo-settings">
               {/* Left Card: Study Backup */}
               <section className="echo-panel space-y-3.5">
-                <h2 className="text-[#eef1fa]">{uiCopy.studyBackupTitle[localeIndex]}</h2>
-                <p className="text-xs sm:text-sm text-[#b8c1d4]">{uiCopy.studyBackupDesc[localeIndex]}</p>
+                <h2 className="text-[#f1f5f9]">{uiCopy.studyBackupTitle[localeIndex]}</h2>
+                <p className="text-xs sm:text-sm text-[#94a3b8]">{uiCopy.studyBackupDesc[localeIndex]}</p>
 
                 <div className="echo-restore">
-                  <label htmlFor="backup-file" className="text-xs font-semibold text-[#b8c1d4]">
+                  <label htmlFor="backup-file" className="text-xs font-semibold text-[#94a3b8]">
                     Backup JSON
                   </label>
                   <input
                     id="backup-file"
                     type="file"
                     accept=".json,application/json"
-                    className="w-full px-3 py-2 text-xs bg-[#151925] text-[#eef1fa] border border-[#525a6d] rounded-lg file:mr-3 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#332b57] file:text-[#eef1fa] hover:file:bg-[#c3bbff] hover:file:text-[#151925] cursor-pointer"
+                    className="w-full px-3 py-2 text-xs bg-[#090b12] text-[#f1f5f9] border border-[#2d3142] rounded-xl file:mr-3 file:py-1 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-[#0f2936] file:text-[#00e5ff] hover:file:bg-[#00e5ff] hover:file:text-[#090b12] cursor-pointer"
                     onChange={async (event) => {
                       const file = event.currentTarget.files?.[0];
                       event.currentTarget.value = '';
@@ -2219,7 +2254,7 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     <button
                       type="button"
-                      className="px-3.5 py-2 text-xs font-semibold bg-[#151925] text-[#eef1fa] border border-[#525a6d] hover:border-[#c3bbff] hover:bg-[#262d40] rounded-lg transition-colors cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold bg-[#090b12] text-[#f1f5f9] border border-[#2d3142] hover:border-[#00e5ff] hover:bg-[#232634] rounded-full transition-colors cursor-pointer"
                       onClick={() => {
                         try {
                           exportAllStudyDataJson(
@@ -2238,15 +2273,15 @@ export default function App() {
 
                     <label
                       htmlFor="backup-file"
-                      className="px-3.5 py-2 text-xs font-semibold bg-[#151925] text-[#eef1fa] border border-[#525a6d] hover:border-[#c3bbff] hover:bg-[#262d40] rounded-lg transition-colors cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold bg-[#090b12] text-[#f1f5f9] border border-[#2d3142] hover:border-[#00e5ff] hover:bg-[#232634] rounded-full transition-colors cursor-pointer"
                     >
                       Restore backup
                     </label>
                   </div>
 
                   {backup && (
-                    <div className="p-3 bg-[#151925] border border-[#525a6d] rounded-lg space-y-2 text-xs text-[#eef1fa]">
-                      <p className="text-[#eef1fa]!">
+                    <div className="p-3 bg-[#090b12] border border-[#2d3142] rounded-xl space-y-2 text-xs text-[#f1f5f9]">
+                      <p className="text-[#f1f5f9]!">
                         {backup.vocabulary.length} words, {backup.materials.length} materials,{' '}
                         {backup.history.length} reports ready to merge.
                       </p>
@@ -2276,7 +2311,7 @@ export default function App() {
                             setBackup(null);
                             setBackupError('');
                           }}
-                          className="px-3 py-1.5 bg-[#262d40] text-[#eef1fa] border border-[#525a6d] rounded-lg cursor-pointer"
+                          className="px-3.5 py-1.5 bg-[#191b25] hover:bg-[#232634] text-[#f1f5f9] border border-[#2d3142] rounded-full cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -2288,47 +2323,47 @@ export default function App() {
                       {backupError}
                     </p>
                   )}
-                  {backupStatus && <p role="status" className="text-xs text-[#6ee7b7]!">{backupStatus}</p>}
+                  {backupStatus && <p role="status" className="text-xs text-[#a3e635]!">{backupStatus}</p>}
                 </div>
               </section>
 
               {/* Right Card: Private Connections, Tailscale & MCP Agents */}
               <section className="echo-panel space-y-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="mb-0! flex items-center gap-2 text-[#eef1fa]">
-                    <ShieldCheck className="w-5 h-5 text-[#c3bbff]" />
+                  <h2 className="mb-0! flex items-center gap-2 text-[#f1f5f9]">
+                    <ShieldCheck className="w-5 h-5 text-[#00e5ff]" />
                     <span>{uiCopy.privateConnTitle[localeIndex]}</span>
                   </h2>
                   <button
                     type="button"
                     onClick={() => void loadSystemStatus()}
-                    className="px-2.5 py-1 text-xs text-[#eef1fa] bg-[#151925] border border-[#525a6d] hover:border-[#c3bbff] rounded-md flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1 text-xs text-[#f1f5f9] bg-[#090b12] border border-[#2d3142] hover:border-[#00e5ff] hover:bg-[#232634] rounded-full flex items-center gap-1 cursor-pointer transition-colors"
                   >
-                    <RefreshCw className="w-3.5 h-3.5 text-[#c3bbff]" />
+                    <RefreshCw className="w-3.5 h-3.5 text-[#00e5ff]" />
                     <span>Refresh</span>
                   </button>
                 </div>
 
                 {/* Live Service Readiness Badges */}
                 <div className="flex flex-wrap gap-2 text-xs">
-                  <span className="px-2.5 py-1 rounded-md bg-[#151925] text-[#eef1fa] border border-[#525a6d] flex items-center gap-1.5">
-                    <Server className="w-3.5 h-3.5 text-[#c3bbff]" />
+                  <span className="px-3 py-1 rounded-full bg-[#090b12] text-[#f1f5f9] border border-[#2d3142] flex items-center gap-1.5">
+                    <Server className="w-3.5 h-3.5 text-[#00e5ff]" />
                     <span>
                       LLM: {systemStatus?.llamaReady ? 'Ready' : 'Offline/Warming'}
                     </span>
                   </span>
-                  <span className="px-2.5 py-1 rounded-md bg-[#151925] text-[#eef1fa] border border-[#525a6d]">
+                  <span className="px-3 py-1 rounded-full bg-[#090b12] text-[#f1f5f9] border border-[#2d3142]">
                     Whisper: {systemStatus?.whisperReady ? 'Ready' : 'Offline'}
                   </span>
-                  <span className="px-2.5 py-1 rounded-md bg-[#151925] text-[#eef1fa] border border-[#525a6d]">
+                  <span className="px-3 py-1 rounded-full bg-[#090b12] text-[#f1f5f9] border border-[#2d3142]">
                     SQLite: {systemStatus?.sqliteReady ? 'Connected' : 'Local Cache'}
                   </span>
                 </div>
 
                 {/* Tailscale Remote Access */}
-                <div className="p-3.5 bg-[#151925] border border-[#525a6d] rounded-lg space-y-2.5">
+                <div className="p-3.5 bg-[#191b25] border border-[#2d3142] rounded-xl space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[#eef1fa]">Tailscale access</span>
+                    <span className="text-sm font-semibold text-[#f1f5f9]">Tailscale access</span>
                     <button
                       type="button"
                       role="switch"
@@ -2339,27 +2374,27 @@ export default function App() {
                           tailscale_enabled: !systemStatus?.tailscale?.enabled,
                         })
                       }
-                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                         systemStatus?.tailscale?.enabled
-                          ? 'bg-[#c3bbff] text-[#151925]'
-                          : 'bg-[#1e2331] text-[#eef1fa] border border-[#525a6d] hover:border-[#c3bbff]'
+                          ? 'bg-[#00e5ff] text-[#090b12]'
+                          : 'bg-[#090b12] text-[#f1f5f9] border border-[#2d3142] hover:border-[#00e5ff]'
                       }`}
                     >
                       {systemStatus?.tailscale?.enabled ? 'ON' : 'OFF'}
                     </button>
                   </div>
-                  <div className="text-xs text-[#b8c1d4] space-y-1 font-mono-tabular">
+                  <div className="text-xs text-[#94a3b8] space-y-1 font-mono-tabular">
                     {systemStatus?.tailscale?.running && systemStatus.tailscale.ip ? (
                       <>
                         <div>
                           Web UI:{' '}
-                          <strong className="text-[#eef1fa]">
+                          <strong className="text-[#f1f5f9]">
                             http://{systemStatus.tailscale.ip}:5173
                           </strong>
                         </div>
                         <div>
                           API &amp; MCP:{' '}
-                          <strong className="text-[#eef1fa]">
+                          <strong className="text-[#f1f5f9]">
                             http://{systemStatus.tailscale.ip}:3000/mcp
                           </strong>
                         </div>
@@ -2376,8 +2411,8 @@ export default function App() {
                 </div>
 
                 {/* MCP Agents Toggles */}
-                <div className="p-3.5 bg-[#151925] border border-[#525a6d] rounded-lg space-y-2.5">
-                  <div className="text-sm font-semibold text-[#eef1fa]">MCP agents</div>
+                <div className="p-3.5 bg-[#191b25] border border-[#2d3142] rounded-xl space-y-2.5">
+                  <div className="text-sm font-semibold text-[#f1f5f9]">MCP agents</div>
                   <div className="flex flex-wrap items-center gap-2.5 text-xs">
                     <button
                       type="button"
@@ -2389,10 +2424,10 @@ export default function App() {
                           mcp_http_enabled: !(systemStatus?.mcp?.httpEnabled ?? true),
                         })
                       }
-                      className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      className={`px-3.5 py-1.5 rounded-full font-semibold transition-colors cursor-pointer ${
                         systemStatus?.mcp?.httpEnabled ?? true
-                          ? 'bg-[#c3bbff] text-[#151925]'
-                          : 'bg-[#1e2331] text-[#eef1fa] border border-[#525a6d] hover:border-[#c3bbff]'
+                          ? 'bg-[#00e5ff] text-[#090b12]'
+                          : 'bg-[#090b12] text-[#f1f5f9] border border-[#2d3142] hover:border-[#00e5ff]'
                       }`}
                     >
                       HTTP /mcp: {systemStatus?.mcp?.httpEnabled ?? true ? 'ON' : 'OFF'}
@@ -2408,10 +2443,10 @@ export default function App() {
                           mcp_stdio_enabled: !(systemStatus?.mcp?.stdioEnabled ?? true),
                         })
                       }
-                      className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      className={`px-3.5 py-1.5 rounded-full font-semibold transition-colors cursor-pointer ${
                         systemStatus?.mcp?.stdioEnabled ?? true
-                          ? 'bg-[#c3bbff] text-[#151925]'
-                          : 'bg-[#1e2331] text-[#eef1fa] border border-[#525a6d] hover:border-[#c3bbff]'
+                          ? 'bg-[#00e5ff] text-[#090b12]'
+                          : 'bg-[#090b12] text-[#f1f5f9] border border-[#2d3142] hover:border-[#00e5ff]'
                       }`}
                     >
                       Stdio MCP: {systemStatus?.mcp?.stdioEnabled ?? true ? 'ON' : 'OFF'}
@@ -2440,10 +2475,10 @@ export default function App() {
                         key={key}
                         type="button"
                         onClick={() => setActiveSnippetTab(key)}
-                        className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                        className={`px-3.5 py-1.5 rounded-full font-semibold transition-colors cursor-pointer ${
                           activeSnippetTab === key
-                            ? 'bg-[#c3bbff] text-[#151925]'
-                            : 'bg-[#151925] text-[#eef1fa] border border-[#525a6d] hover:border-[#c3bbff]'
+                            ? 'bg-[#00e5ff] text-[#090b12]'
+                            : 'bg-[#090b12] text-[#f1f5f9] border border-[#2d3142] hover:border-[#00e5ff]'
                         }`}
                       >
                         {label}
@@ -2452,19 +2487,24 @@ export default function App() {
                   </div>
 
                   <div className="relative">
-                    <pre className="p-3 pr-10 rounded-lg bg-[#151925] border border-[#525a6d] text-[11px] font-mono-tabular text-[#eef1fa] overflow-x-auto whitespace-pre-wrap break-all">
-                      {snippetMap[activeSnippetTab]}
+                    <pre
+                      tabIndex={0}
+                      role="region"
+                      aria-label="MCP client configuration snippet"
+                      className="p-3 pr-12 rounded-xl bg-[#090b12] border border-[#2d3142] text-[11px] font-mono-tabular text-[#f1f5f9] overflow-x-auto whitespace-pre-wrap break-all"
+                    >
+                      <code>{snippetMap[activeSnippetTab]}</code>
                     </pre>
                     <button
                       type="button"
                       onClick={handleCopySnippet}
                       aria-label="Copy MCP snippet"
-                      className="absolute top-2 right-2 p-1.5 rounded-md bg-[#1e2331] border border-[#525a6d] hover:border-[#c3bbff] text-[#eef1fa] cursor-pointer"
+                      className="inline-flex items-center justify-center absolute top-2 right-2 p-1.5 rounded-full bg-[#191b25] border border-[#2d3142] hover:border-[#00e5ff] text-[#f1f5f9] cursor-pointer"
                     >
                       {copiedSnippet ? (
-                        <Check className="w-3.5 h-3.5 text-[#6ee7b7]" />
+                        <Check className="w-3.5 h-3.5 text-[#a3e635]" aria-hidden="true" />
                       ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
                     </button>
                   </div>
@@ -2475,25 +2515,25 @@ export default function App() {
             {/* Uninstall CLI Commands Card */}
             {systemStatus?.uninstall?.commands && (
               <section className="echo-panel space-y-2.5">
-                <h2 className="mb-0! flex items-center gap-2 text-[#eef1fa]">
-                  <Terminal className="w-4 h-4 text-[#c3bbff]" />
+                <h2 className="mb-0! flex items-center gap-2 text-[#f1f5f9]">
+                  <Terminal className="w-4 h-4 text-[#00e5ff]" />
                   <span>Uninstall CLI Commands</span>
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono-tabular text-[#b8c1d4]">
-                  <div className="p-2.5 bg-[#151925] border border-[#3d465c] rounded-lg">
-                    <div className="text-[#eef1fa] font-sans font-semibold mb-0.5">Dry Run</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono-tabular text-[#94a3b8]">
+                  <div className="p-2.5 bg-[#090b12] border border-[#2d3142] rounded-xl">
+                    <div className="text-[#f1f5f9] font-sans font-semibold mb-0.5">Dry Run</div>
                     <code>{systemStatus.uninstall.commands.dryRun}</code>
                   </div>
-                  <div className="p-2.5 bg-[#151925] border border-[#3d465c] rounded-lg">
-                    <div className="text-[#eef1fa] font-sans font-semibold mb-0.5">Interactive</div>
+                  <div className="p-2.5 bg-[#090b12] border border-[#2d3142] rounded-xl">
+                    <div className="text-[#f1f5f9] font-sans font-semibold mb-0.5">Interactive</div>
                     <code>{systemStatus.uninstall.commands.interactive}</code>
                   </div>
-                  <div className="p-2.5 bg-[#151925] border border-[#3d465c] rounded-lg">
-                    <div className="text-[#eef1fa] font-sans font-semibold mb-0.5">Keep Study Data</div>
+                  <div className="p-2.5 bg-[#090b12] border border-[#2d3142] rounded-xl">
+                    <div className="text-[#f1f5f9] font-sans font-semibold mb-0.5">Keep Study Data</div>
                     <code>{systemStatus.uninstall.commands.keepData}</code>
                   </div>
-                  <div className="p-2.5 bg-[#151925] border border-[#3d465c] rounded-lg">
-                    <div className="text-[#eef1fa] font-sans font-semibold mb-0.5">Full Reset</div>
+                  <div className="p-2.5 bg-[#090b12] border border-[#2d3142] rounded-xl">
+                    <div className="text-[#f1f5f9] font-sans font-semibold mb-0.5">Full Reset</div>
                     <code>{systemStatus.uninstall.commands.fullReset}</code>
                   </div>
                 </div>

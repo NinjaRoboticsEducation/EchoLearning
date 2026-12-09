@@ -668,34 +668,34 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden min-w-0">
+    <div className="bg-[#11131c] border border-[#2d3142] rounded-2xl overflow-hidden min-w-0">
       {/* 16:9 Embedded Video Container */}
-      <div className="relative aspect-video w-full bg-slate-950">
+      <div className="relative aspect-video w-full bg-[#090b12]">
         <div ref={containerRef} className="w-full h-full" />
         {playerError && (
-          <div className="absolute inset-0 bg-slate-900/90 flex items-center justify-center p-4 sm:p-6 text-center">
-            <p className="text-xs sm:text-sm text-slate-200 max-w-md">{playerError}</p>
+          <div className="absolute inset-0 bg-[#090b12]/90 flex items-center justify-center p-4 sm:p-6 text-center">
+            <p className="text-xs sm:text-sm text-[#f1f5f9] max-w-md">{playerError}</p>
           </div>
         )}
       </div>
 
       {/* Synchronized Transport & Loop Deck (U01: wraps cleanly at 320px-599px) */}
-      <div className="px-3 sm:px-4 py-3 bg-[#151925] border-t border-[#525a6d] flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+      <div className="px-3 sm:px-4 py-3 bg-[#191b25] border-t border-[#2d3142] flex flex-wrap items-center justify-between gap-2.5 min-w-0">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
           <button
             type="button"
             onClick={onPrevSegment}
             title="Previous Sentence Segment"
             aria-label="Previous Sentence Segment"
-            className="p-2 text-[#b8c1d4] hover:text-[#eef1fa] hover:bg-[#332b57] rounded-lg transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center p-2 text-[#94a3b8] hover:text-[#f1f5f9] hover:bg-[#232634] rounded-full transition-colors cursor-pointer shrink-0"
           >
-            <SkipBack className="w-4 h-4" />
+            <SkipBack className="w-4 h-4" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="flex items-center gap-1.5 px-3 sm:px-4 py-2 bg-[#c3bbff] hover:bg-[#d5cfff] text-[#151925] text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-[#00e5ff] hover:bg-[#38ecff] text-[#090b12] text-xs font-semibold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_16px_rgba(0,229,255,0.22)]"
           >
             {isPlaying ? (
               <Pause className="w-3.5 h-3.5" />
@@ -710,16 +710,16 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
             onClick={onNextSegment}
             title="Next Sentence Segment"
             aria-label="Next Sentence Segment"
-            className="p-2 text-[#b8c1d4] hover:text-[#eef1fa] hover:bg-[#332b57] rounded-lg transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center p-2 text-[#94a3b8] hover:text-[#f1f5f9] hover:bg-[#232634] rounded-full transition-colors cursor-pointer shrink-0"
           >
-            <SkipForward className="w-4 h-4" />
+            <SkipForward className="w-4 h-4" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={handleReplaySegment}
             title="Replay Current Segment"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#b8c1d4] hover:text-[#eef1fa] hover:bg-[#332b57] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#94a3b8] hover:text-[#f1f5f9] hover:bg-[#232634] rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Replay</span>
@@ -729,10 +729,10 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
             type="button"
             onClick={onToggleLoopSegment}
             aria-pressed={Boolean(loopSegment)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               loopSegment
-                ? 'bg-[#c3bbff] text-[#151925] border border-[#c3bbff]'
-                : 'text-[#b8c1d4] hover:text-[#eef1fa] hover:bg-[#332b57]'
+                ? 'bg-[#00e5ff] text-[#090b12] border border-[#00e5ff]'
+                : 'text-[#94a3b8] hover:text-[#f1f5f9] hover:bg-[#232634] border border-transparent'
             }`}
           >
             <Repeat className="w-3.5 h-3.5" />
@@ -741,17 +741,17 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0 max-w-full">
-          <div className="text-xs font-mono-tabular text-[#b8c1d4] shrink-0">
+          <div className="text-xs font-mono-tabular text-[#94a3b8] shrink-0">
             <span>{formatTimestamp(currentTime)}</span>
           </div>
 
-          <span className="text-[#525a6d] hidden sm:inline" aria-hidden="true">
+          <span className="text-[#2d3142] hidden sm:inline" aria-hidden="true">
             ·
           </span>
 
           {/* Speed Control */}
           <div
-            className="flex flex-wrap items-center gap-1 bg-[#1e2331] border border-[#525a6d] p-0.5 rounded-lg max-w-full"
+            className="flex flex-wrap items-center gap-1 bg-[#090b12] border border-[#2d3142] p-0.5 rounded-full max-w-full"
             role="group"
             aria-label="Playback speed"
           >
@@ -761,10 +761,10 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                 type="button"
                 aria-pressed={Math.abs(playbackRate - r) < 0.01}
                 onClick={() => handleRateChange(r)}
-                className={`px-2 py-1 text-xs font-mono-tabular rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-mono-tabular rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   Math.abs(playbackRate - r) < 0.01
-                    ? 'bg-[#332b57] text-[#eef1fa] font-semibold border border-[#c3bbff]/50'
-                    : 'text-[#b8c1d4] hover:text-[#eef1fa]'
+                    ? 'bg-[#0f2936] text-[#00e5ff] font-semibold border border-[#00e5ff]/50'
+                    : 'text-[#94a3b8] hover:text-[#f1f5f9]'
                 }`}
               >
                 {r}x
@@ -782,12 +782,12 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                 ? 'Unmute Video'
                 : 'Mute Video (For Quiet Shadowing)'
             }
-            className="p-1.5 text-[#b8c1d4] hover:text-[#eef1fa] rounded-lg transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center p-1.5 text-[#94a3b8] hover:text-[#f1f5f9] hover:bg-[#232634] rounded-full transition-colors cursor-pointer shrink-0"
           >
             {isMuted ? (
-              <VolumeX className="w-4 h-4 text-amber-400" />
+              <VolumeX className="w-4 h-4 text-[#fbbf24]" aria-hidden="true" />
             ) : (
-              <Volume2 className="w-4 h-4" />
+              <Volume2 className="w-4 h-4" aria-hidden="true" />
             )}
           </button>
         </div>
