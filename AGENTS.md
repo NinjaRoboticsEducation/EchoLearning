@@ -20,6 +20,14 @@ Run from `EchoLearning/` (no model servers or installs required):
 - **Backend tests:** `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. ./adk_backend/.venv/bin/pytest -q adk_backend/tests tests`
 - **Backend lint:** `./adk_backend/.venv/bin/ruff check --config adk_backend/pyproject.toml adk_backend tests`
 
+## Product Variant Boundary
+
+`EchoLearning/` (this root) is the **EchoLearning Local Application** (FastAPI/ADK backend + Express/Vite web app + SQLite), bound strictly to wiki `echolearning_adk`.
+
+- **`EchoLearning/ChromeExtension/` is an independent product variant:** It is a self-contained, zero-backend Manifest V3 Chrome Extension with its own [ChromeExtension/AGENTS.md](ChromeExtension/AGENTS.md), `ChromeExtension/package.json`, `ChromeExtension/tsconfig.json`, test suite, and dedicated wiki (`echolearning_extension_adk` at `../ADKWiki_Librarian/wikis/EchoLearning_ChromeExtension_wiki/`).
+- **Never cross-contaminate:** Do not import `ChromeExtension/` code into Local App files (or vice versa), do not run `ChromeExtension/` `npm` scripts from root, and never route Chrome Extension architecture or writebacks into `echolearning_adk`.
+- **Destructive Uninstall Warning:** Running `scripts/uninstall.sh --all --remove-app-dir` deletes the **entire** `EchoLearning/` directory, including `EchoLearning/ChromeExtension/` and any local Chrome Web Store packages under `ChromeExtension/release/*.zip`. Always back up `ChromeExtension/release/` before using `--remove-app-dir`.
+
 ## Loopback Ports & Safety Boundaries
 
 - **Ports:** FastAPI (`3000`), Vite (`5173`), llama.cpp (`8080`), whisper (`8081`).

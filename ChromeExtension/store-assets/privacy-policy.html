@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EchoLearning Chrome Extension — Privacy Policy</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0c0e17;
+        --panel: #191b25;
+        --border: #3b494c;
+        --text: #e1e1ef;
+        --muted: #bac9cc;
+        --accent: #00e5ff;
+        --lime: #c2ff77;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 40px 20px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+      }
+      main {
+        max-width: 780px;
+        margin: 0 auto;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 32px;
+      }
+      h1 { margin-top: 0; font-size: 1.75rem; color: var(--text); }
+      h2 { margin-top: 1.75rem; font-size: 1.15rem; color: var(--accent); }
+      p, li { color: var(--muted); font-size: 0.96rem; }
+      strong { color: var(--text); }
+      code {
+        background: #0c0e17;
+        border: 1px solid var(--border);
+        padding: 2px 6px;
+        border-radius: 6px;
+        color: #c3f5ff;
+        font-size: 0.88em;
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 9999px;
+        background: rgba(146, 231, 0, 0.14);
+        border: 1px solid rgba(146, 231, 0, 0.4);
+        color: var(--lime);
+        font-size: 0.8rem;
+        font-weight: 600;
+        margin-bottom: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="badge">Zero-Backend · Local-First · BYOK</span>
+      <h1>EchoLearning Chrome Extension — Privacy Policy</h1>
+      <p><strong>Effective Date:</strong> December 9, 2026</p>
+
+      <h2>1. Zero Analytics &amp; Zero Developer Servers</h2>
+      <p>
+        EchoLearning operates with <strong>zero developer-hosted servers</strong>, <strong>zero analytics trackers</strong>, and <strong>zero data sales</strong>. Your Google Gemini API key is never transmitted to, logged by, or visible to EchoLearning's developer.
+      </p>
+
+      <h2>2. Data Stored 100% Locally on Your Device</h2>
+      <ul>
+        <li><strong>Gemini API Key (<code>chrome.storage.local</code>):</strong> Isolated strictly to <code>TRUSTED_CONTEXTS</code> (the extension Side Panel and Service Worker). Webpage scripts on YouTube cannot access it.</li>
+        <li><strong>Transcripts, Vocabulary &amp; History (<code>IndexedDB: echolearning_ext_v1</code>):</strong> Saved lessons, Furigana tokens, vocabulary cards, and 4-pillar shadowing reports stay locally in your browser.</li>
+        <li><strong>Audio Recordings, Local Whisper Model &amp; Caches (<code>IndexedDB</code> / <code>Cache Storage</code>):</strong> Practice voice recordings, dictionary cache entries, pronunciation TTS audio, and optional one-time Hard Mode Local Whisper (<code>whisper-base</code>) weights stay on your device. You can export a JSON backup, clear caches, clear local AI models, or delete your key anytime in Settings.</li>
+      </ul>
+
+      <h2>3. Data Sent Directly from Chrome to Google Gemini (User-Initiated Only)</h2>
+      <p>
+        When you explicitly trigger AI features using your own API key, Chrome sends only the relevant request directly to <code>https://generativelanguage.googleapis.com</code> (and <code>https://www.youtube.com/oembed</code> for public video titles):
+      </p>
+      <ul>
+        <li><strong>YouTube Video URLs/Titles:</strong> Sent only when you click <em>Generate Learning Transcript</em>.</li>
+        <li><strong>Clicked Words &amp; Sentences:</strong> Sent only when you click a word for contextual dictionary lookup or TTS pronunciation (when not cached locally).</li>
+        <li><strong>Microphone Shadowing Audio:</strong> In <strong>Regular Mode (Gemini Live)</strong>, microphone audio is sent directly to Google Gemini for real-time transcription and pronunciation coaching when an API key is configured. In <strong>Hard Mode (Local Whisper)</strong>, speech recognition runs 100% locally inside Chrome via WebGPU/WASM using cached <code>onnx-community/whisper-base</code> weights (downloaded once from Hugging Face only after you grant optional permission). Built-in Demo Lessons run 4-pillar acoustic scoring 100% locally offline without sending audio anywhere.</li>
+      </ul>
+
+      <h2>4. Limited Use Commitment</h2>
+      <p>
+        EchoLearning does not sell user data, does not use data for advertising or creditworthiness, and only reads active YouTube tab URLs when syncing your Side Panel lesson with YouTube.
+      </p>
+    </main>
+  </body>
+</html>

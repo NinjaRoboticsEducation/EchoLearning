@@ -134,3 +134,8 @@ Thumbs.db
 Desktop.ini
 **/Desktop.ini
 
+# --- Chrome Extension Build & Release Artifacts ---
+ChromeExtension/dist-extension/
+ChromeExtension/release/
+ChromeExtension/**/*.zip
+
