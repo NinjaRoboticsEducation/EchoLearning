@@ -43,12 +43,18 @@ async function validateManifest() {
   if (manifest.manifest_version !== 3) {
     throw new Error(`Expected manifest_version 3, got ${manifest.manifest_version}`);
   }
-  if (!manifest.name || manifest.name.length > 75) {
-    throw new Error(`manifest.json name must be 1–75 chars (got ${manifest.name?.length ?? 0})`);
+  if (manifest.default_locale !== 'en') {
+    throw new Error(`Expected manifest.default_locale "en", got ${manifest.default_locale}`);
   }
-  if (!manifest.description || manifest.description.length > 132) {
+  if (manifest.name !== '__MSG_extName__') {
+    throw new Error(`Expected manifest.name "__MSG_extName__", got ${manifest.name}`);
+  }
+  if (manifest.description !== '__MSG_extDesc__') {
+    throw new Error(`Expected manifest.description "__MSG_extDesc__", got ${manifest.description}`);
+  }
+  if (manifest.action?.default_title !== '__MSG_actionTitle__') {
     throw new Error(
-      `manifest.json description must be 1–132 chars for Chrome Web Store (got ${manifest.description?.length ?? 0})`
+      `Expected manifest.action.default_title "__MSG_actionTitle__", got ${manifest.action?.default_title}`
     );
   }
   if (manifest.action?.default_popup) {
@@ -107,6 +113,10 @@ async function validateManifest() {
     'icons/icon-32.png',
     'icons/icon-48.png',
     'icons/icon-128.png',
+    '_locales/en/messages.json',
+    '_locales/ja/messages.json',
+    '_locales/zh_TW/messages.json',
+    '_locales/zh_CN/messages.json',
   ];
   for (const rel of requiredFiles) {
     const abs = path.join(DIST_DIR, rel);
@@ -114,6 +124,30 @@ async function validateManifest() {
       await fs.access(abs);
     } catch {
       throw new Error(`Missing required MV3 bundle file: dist-extension/${rel}`);
+    }
+  }
+
+  for (const locale of ['en', 'ja', 'zh_TW', 'zh_CN']) {
+    const msgPath = path.join(DIST_DIR, '_locales', locale, 'messages.json');
+    const messages = JSON.parse(await fs.readFile(msgPath, 'utf8'));
+    const extName = messages.extName?.message;
+    const extDesc = messages.extDesc?.message;
+    const actionTitle = messages.actionTitle?.message;
+
+    if (typeof extName !== 'string' || extName.length === 0 || extName.length > 75) {
+      throw new Error(
+        `_locales/${locale}/messages.json extName.message must be 1–75 chars (got ${extName?.length ?? 0})`
+      );
+    }
+    if (typeof extDesc !== 'string' || extDesc.length === 0 || extDesc.length > 132) {
+      throw new Error(
+        `_locales/${locale}/messages.json extDesc.message must be 1–132 chars for Chrome Web Store (got ${extDesc?.length ?? 0})`
+      );
+    }
+    if (typeof actionTitle !== 'string' || actionTitle.trim().length === 0) {
+      throw new Error(
+        `_locales/${locale}/messages.json actionTitle.message must be a non-empty string`
+      );
     }
   }
 

@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "EchoLearning — YouTubeシャドーイング&発音コーチ",
+    "description": "Extension name shown in Chrome Web Store and chrome://extensions"
+  },
+  "extDesc": {
+    "message": "YouTube動画が英語・日本語のスピーキング練習に。字幕、ふりがな、発音フィードバックで、聞くだけの学習から話せる学習へ。",
+    "description": "Short description shown in Chrome Web Store (max 132 chars)"
+  },
+  "actionTitle": {
+    "message": "EchoLearning サイドパネルを開く",
+    "description": "Tooltip for the Chrome toolbar action button"
+  }
+}

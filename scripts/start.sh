@@ -124,7 +124,18 @@ for stale_pf in "$PIDS_DIR/llama.pid" "$PIDS_DIR/whisper.pid" "$PIDS_DIR/backend
   fi
 done
 
+REUSE_SHARED_LLAMA=false
+if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1 && [[ -x "$VENV_DIR/bin/python" ]]; then
+  if "$VENV_DIR/bin/python" -c 'import httpx,sys; r=httpx.get("http://127.0.0.1:8080/v1/models",timeout=1.5); ids=[str(m.get("id","")).lower() for m in r.json().get("data",[])]; sys.exit(0 if r.status_code==200 and any("qwen3.5" in i or "qwen" in i for i in ids) else 1)' >/dev/null 2>&1; then
+    REUSE_SHARED_LLAMA=true
+    echo "Reusing healthy compatible Qwen3.5 llama-server on http://127.0.0.1:8080 (read-only)."
+  fi
+fi
+
 for port in 8080 8081 3000 5173; do
+  if [[ "$port" -eq 8080 && "$REUSE_SHARED_LLAMA" = true ]]; then
+    continue
+  fi
   lpids="$(lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
   if [[ -n "$lpids" ]]; then
     for lpid in $lpids; do
@@ -181,8 +192,10 @@ start_service() {
   service_pidfiles+=("$pidfile")
 }
 
-start_service "llama-server" "$LOGS_DIR/llama.log" "$PIDS_DIR/llama.pid" \
-  "$PROJECT_ROOT/scripts/start_llama.sh"
+if [[ "$REUSE_SHARED_LLAMA" != true ]]; then
+  start_service "llama-server" "$LOGS_DIR/llama.log" "$PIDS_DIR/llama.pid" \
+    "$PROJECT_ROOT/scripts/start_llama.sh"
+fi
 
 start_service "whisper-server" "$LOGS_DIR/whisper.log" "$PIDS_DIR/whisper.pid" \
   "$PROJECT_ROOT/scripts/start_whisper.sh"

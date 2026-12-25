@@ -187,8 +187,8 @@ async function main() {
     }
   }
 
-  // Copy manifest.json and icons/
-  console.log('[build:extension] Copying manifest.json and icons...');
+  // Copy manifest.json, icons/, and _locales/
+  console.log('[build:extension] Copying manifest.json, icons, and _locales...');
   await fs.copyFile(
     path.join(PUBLIC_EXT_DIR, 'manifest.json'),
     path.join(DIST_DIR, 'manifest.json')
@@ -196,6 +196,10 @@ async function main() {
   await copyRecursive(
     path.join(PUBLIC_EXT_DIR, 'icons'),
     path.join(DIST_DIR, 'icons')
+  );
+  await copyRecursive(
+    path.join(PUBLIC_EXT_DIR, '_locales'),
+    path.join(DIST_DIR, '_locales')
   );
 
   console.log('[build:extension] Done -> dist-extension/');

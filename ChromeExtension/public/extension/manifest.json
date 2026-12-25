@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "EchoLearning — YouTube Shadowing & Pronunciation Coach",
-  "version": "1.0.0",
-  "description": "Practice English & Japanese shadowing beside YouTube with interactive transcripts, Furigana, acoustic scoring & your own Gemini key.",
+  "default_locale": "en",
+  "name": "__MSG_extName__",
+  "version": "1.0.1",
+  "description": "__MSG_extDesc__",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon-16.png",
@@ -11,7 +12,7 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "Open EchoLearning Side Panel",
+    "default_title": "__MSG_actionTitle__",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"

@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "EchoLearning — YouTube 影子跟读与发音教练",
+    "description": "Extension name shown in Chrome Web Store and chrome://extensions"
+  },
+  "extDesc": {
+    "message": "把 YouTube 变成开口练习的好帮手。搭配逐字稿、假名注音和发音反馈,轻松跟读英语与日语,从“听得懂”进步到“说得出”。",
+    "description": "Short description shown in Chrome Web Store (max 132 chars)"
+  },
+  "actionTitle": {
+    "message": "打开 EchoLearning 侧边栏",
+    "description": "Tooltip for the Chrome toolbar action button"
+  }
+}
