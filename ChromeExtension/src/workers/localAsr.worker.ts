@@ -1,17 +1,20 @@
+import * as ort from 'onnxruntime-web';
 import {
-  LogitsProcessor,
-  LogitsProcessorList,
-  env,
-  pipeline,
-  type AutomaticSpeechRecognitionOutput,
-  type AutomaticSpeechRecognitionPipeline,
-} from '@huggingface/transformers';
+  buildSenseVoiceControlIds,
+  decodeSenseVoiceCtc,
+  extractSenseVoiceFeatures,
+  LEGACY_TRANSFORMERS_CACHE_NAME,
+  parseAmMvn,
+  SENSEVOICE_CACHE_NAME,
+  SENSEVOICE_URLS,
+  splitPcmByVad,
+  type CmvnStats,
+} from '../services/senseVoiceFrontend';
 import type { LanguageCode, TranscribeWordConfidence } from '../types';
 
 export type LocalAsrMode = 'hard';
 
-export const WHISPER_MODEL_ID = 'onnx-community/whisper-base';
-export const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
+export const SENSEVOICE_CACHE_KEY = SENSEVOICE_CACHE_NAME;
 
 export type LocalAsrWorkerPayload =
   | { type: 'init'; wasmBaseUrl?: string }
@@ -36,6 +39,7 @@ export type LocalAsrWorkerResponse =
       id: string;
       ok: true;
       cached?: boolean;
+      skipped?: boolean;
       device?: 'webgpu' | 'wasm';
       text?: string;
       wordConfidences?: TranscribeWordConfidence[];
@@ -47,11 +51,101 @@ export type LocalAsrWorkerResponse =
       error: string;
     };
 
-let configuredWasmBaseUrl = '';
-let whisperPipelinePromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
-let whisperDevice: 'webgpu' | 'wasm' = 'wasm';
+export interface DisposableTensor {
+  data: Float32Array | Int32Array | BigInt64Array | Uint8Array;
+  dims: readonly number[];
+  dispose(): void;
+}
 
-function applyEnvConfig(wasmBaseUrl?: string) {
+export interface InferenceSessionLike {
+  run(feeds: Record<string, DisposableTensor>): Promise<Record<string, DisposableTensor>>;
+  release?: () => Promise<void>;
+}
+
+/**
+ * Runs a single SenseVoice chunk through `session.run()` with strict `try/finally`
+ * tensor disposal so WASM linear memory never leaks across 30–40 min sessions.
+ * Directly exported for deterministic 100-chunk disposal stress testing in Node.
+ */
+export async function runInferenceWithTensorDisposal<T extends DisposableTensor>(params: {
+  session: { run(feeds: Record<string, T>): Promise<Record<string, DisposableTensor>> };
+  createTensor: {
+    float32: (data: Float32Array, dims: readonly number[]) => T;
+    int32: (data: Int32Array, dims: readonly number[]) => T;
+  };
+  pcmChunk: Float32Array;
+  language: LanguageCode;
+  cmvn: CmvnStats;
+  tokens: string[];
+}): Promise<{
+  text: string;
+  wordConfidences: TranscribeWordConfidence[];
+  meanConfidence: number | null;
+}> {
+  const { data: featData, numFrames, featDim } = extractSenseVoiceFeatures(
+    params.pcmChunk,
+    params.cmvn
+  );
+  if (numFrames <= 0) {
+    return { text: '', wordConfidences: [], meanConfidence: null };
+  }
+
+  const controlIds = buildSenseVoiceControlIds(params.language);
+  const speechTensor = params.createTensor.float32(featData, [1, numFrames, featDim]);
+  const lengthsTensor = params.createTensor.int32(Int32Array.from([numFrames]), [1]);
+  const languageTensor = params.createTensor.int32(
+    Int32Array.from([controlIds.languageId]),
+    [1]
+  );
+  const textnormTensor = params.createTensor.int32(
+    Int32Array.from([controlIds.textnormId]),
+    [1]
+  );
+
+  let outputs: Record<string, DisposableTensor> | null = null;
+  try {
+    outputs = await params.session.run({
+      speech: speechTensor,
+      speech_lengths: lengthsTensor,
+      language: languageTensor,
+      textnorm: textnormTensor,
+    });
+    const logitsTensor = outputs.ctc_logits || Object.values(outputs)[0];
+    if (!logitsTensor || !(logitsTensor.data instanceof Float32Array)) {
+      return { text: '', wordConfidences: [], meanConfidence: null };
+    }
+    const outFrames = Number(logitsTensor.dims[1] ?? numFrames);
+    const vocabSize = Number(logitsTensor.dims[2] ?? params.tokens.length);
+    return decodeSenseVoiceCtc({
+      logits: logitsTensor.data,
+      numFrames: outFrames,
+      vocabSize,
+      tokens: params.tokens,
+      language: params.language,
+    });
+  } finally {
+    speechTensor.dispose();
+    lengthsTensor.dispose();
+    languageTensor.dispose();
+    textnormTensor.dispose();
+    if (outputs) {
+      for (const outTensor of Object.values(outputs)) {
+        outTensor?.dispose?.();
+      }
+    }
+  }
+}
+
+let configuredWasmBaseUrl = '';
+let activeDevice: 'webgpu' | 'wasm' = 'wasm';
+let loadedStatePromise: Promise<{
+  session: ort.InferenceSession;
+  cmvn: CmvnStats;
+  tokens: string[];
+  device: 'webgpu' | 'wasm';
+}> | null = null;
+
+function applyOrtEnv(wasmBaseUrl?: string) {
   if (wasmBaseUrl) {
     configuredWasmBaseUrl = wasmBaseUrl;
   } else if (
@@ -62,18 +156,11 @@ function applyEnvConfig(wasmBaseUrl?: string) {
     configuredWasmBaseUrl = chrome.runtime.getURL('ort/');
   }
 
-  env.allowLocalModels = false;
-  env.allowRemoteModels = true;
-  env.useBrowserCache = true;
-  env.useWasmCache = false;
-
-  const onnxBackend = env.backends?.onnx;
-  if (onnxBackend?.wasm) {
-    onnxBackend.wasm.proxy = false;
-    if (configuredWasmBaseUrl) {
-      onnxBackend.wasm.wasmPaths = configuredWasmBaseUrl;
-    }
+  if (configuredWasmBaseUrl) {
+    ort.env.wasm.wasmPaths = configuredWasmBaseUrl;
   }
+  ort.env.wasm.proxy = false;
+  ort.env.wasm.numThreads = 1;
 }
 
 async function detectDevice(): Promise<'webgpu' | 'wasm'> {
@@ -91,245 +178,324 @@ async function detectDevice(): Promise<'webgpu' | 'wasm'> {
   return 'wasm';
 }
 
-function createProgressTracker(requestId: string, mode: LocalAsrMode) {
-  const fileTotals = new Map<string, { loaded: number; total: number }>();
-  let lastPercent = -1;
-
-  return (info: {
-    status?: string;
-    file?: string;
-    loaded?: number;
-    total?: number;
-    progress?: number;
-  }) => {
-    if (!info) return;
-    const key = info.file || 'model';
-    if (typeof info.loaded === 'number' && typeof info.total === 'number' && info.total > 0) {
-      fileTotals.set(key, { loaded: info.loaded, total: info.total });
-    } else if (typeof info.progress === 'number') {
-      fileTotals.set(key, { loaded: info.progress, total: 100 });
-    }
-
-    let sumLoaded = 0;
-    let sumTotal = 0;
-    for (const entry of fileTotals.values()) {
-      sumLoaded += entry.loaded;
-      sumTotal += entry.total;
-    }
-
-    const rawPct =
-      sumTotal > 0
-        ? Math.round((sumLoaded / sumTotal) * 100)
-        : typeof info.progress === 'number'
-        ? Math.round(info.progress)
-        : lastPercent >= 0
-        ? lastPercent
-        : 0;
-
-    const clamped = Math.max(0, Math.min(100, rawPct));
-    if (clamped !== lastPercent || info.status === 'ready') {
-      lastPercent = clamped;
-      self.postMessage({
-        id: requestId,
-        type: 'progress',
-        mode,
-        progress: info.status === 'ready' ? 100 : clamped,
-        file: info.file,
-        status: info.status,
-      } satisfies LocalAsrWorkerResponse);
-    }
-  };
+function emitProgress(
+  requestId: string,
+  progress: number,
+  file?: string,
+  status?: string
+) {
+  self.postMessage({
+    id: requestId,
+    type: 'progress',
+    mode: 'hard',
+    progress: Math.max(0, Math.min(100, Math.round(progress))),
+    file,
+    status,
+  } satisfies LocalAsrWorkerResponse);
 }
 
-class TokenConfidenceLogitsProcessor extends LogitsProcessor {
-  probs: number[] = [];
-
-  _call(_inputIds: bigint[][], logits: { data?: Float32Array; dims?: number[] }) {
-    const data = logits?.data;
-    if (data && data.length > 0) {
-      let maxVal = -Infinity;
-      for (let i = 0; i < data.length; i += 1) {
-        if (data[i] > maxVal) maxVal = data[i];
-      }
-      let sumExp = 0;
-      for (let i = 0; i < data.length; i += 1) {
-        sumExp += Math.exp(data[i] - maxVal);
-      }
-      const prob = sumExp > 0 ? Math.min(1, Math.max(0, 1 / sumExp)) : 0.85;
-      this.probs.push(Number(prob.toFixed(3)));
+async function fetchAndCacheAsset(
+  cache: Cache | null,
+  url: string,
+  fileLabel: string,
+  onBytes: (loaded: number, total: number) => void
+): Promise<ArrayBuffer> {
+  if (cache) {
+    const hit = await cache.match(url);
+    if (hit) {
+      const buf = await hit.arrayBuffer();
+      onBytes(buf.byteLength, buf.byteLength);
+      return buf;
     }
-    return logits;
   }
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Failed to download ${fileLabel} (HTTP ${res.status}).`);
+  }
+  const total = Number(res.headers.get('content-length') || 0);
+  if (!res.body) {
+    const buf = await res.arrayBuffer();
+    if (cache) {
+      await cache.put(url, new Response(buf.slice(0), { headers: { 'content-length': String(buf.byteLength) } }));
+    }
+    onBytes(buf.byteLength, buf.byteLength);
+    return buf;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      loaded += value.byteLength;
+      onBytes(loaded, total || loaded);
+    }
+  }
+  const merged = new Uint8Array(loaded);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  if (cache) {
+    await cache.put(
+      url,
+      new Response(merged.buffer.slice(0), {
+        headers: { 'content-length': String(merged.byteLength) },
+      })
+    );
+  }
+  return merged.buffer;
 }
 
-async function checkModelCached(): Promise<boolean> {
+async function checkSenseVoiceCached(): Promise<boolean> {
   if (typeof caches === 'undefined') return false;
   try {
-    const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-    const keys = await cache.keys();
-    const whisperUrls = keys
-      .map((req) => req.url)
-      .filter((u) => u.includes(WHISPER_MODEL_ID));
-    return (
-      whisperUrls.some((u) => u.includes('encoder_model')) &&
-      whisperUrls.some((u) => u.includes('decoder_model'))
-    );
+    const has = await caches.has(SENSEVOICE_CACHE_NAME);
+    if (!has) return false;
+    const cache = await caches.open(SENSEVOICE_CACHE_NAME);
+    const [m, c, t] = await Promise.all([
+      cache.match(SENSEVOICE_URLS.model),
+      cache.match(SENSEVOICE_URLS.cmvn),
+      cache.match(SENSEVOICE_URLS.tokens),
+    ]);
+    return Boolean(m && c && t);
   } catch {
     return false;
   }
 }
 
-async function getWhisperPipeline(
-  requestId: string
-): Promise<{ pipe: AutomaticSpeechRecognitionPipeline; device: 'webgpu' | 'wasm' }> {
-  applyEnvConfig();
-  if (whisperPipelinePromise) {
-    const pipe = await whisperPipelinePromise;
-    return { pipe, device: whisperDevice };
-  }
+async function ensureSenseVoiceLoaded(requestId: string) {
+  applyOrtEnv();
+  if (loadedStatePromise) return loadedStatePromise;
 
-  const preferredDevice = await detectDevice();
-  const progress_callback = createProgressTracker(requestId, 'hard');
+  loadedStatePromise = (async () => {
+    const cache =
+      typeof caches !== 'undefined' ? await caches.open(SENSEVOICE_CACHE_NAME).catch(() => null) : null;
 
-  const loadWithDevice = async (dev: 'webgpu' | 'wasm') => {
-    const pipe = await pipeline('automatic-speech-recognition', WHISPER_MODEL_ID, {
-      dtype: 'q8',
-      device: dev,
-      progress_callback,
-    });
-    whisperDevice = dev;
-    return pipe;
-  };
+    // Best-effort purge of legacy Whisper cache once SenseVoice is activated
+    if (typeof caches !== 'undefined') {
+      void caches.delete(LEGACY_TRANSFORMERS_CACHE_NAME).catch(() => {});
+    }
 
-  whisperPipelinePromise = (async () => {
-    try {
-      return await loadWithDevice(preferredDevice);
-    } catch (err) {
-      if (preferredDevice === 'webgpu') {
-        return await loadWithDevice('wasm');
+    const fileBytes = new Map<string, { loaded: number; total: number }>();
+    const updateTotal = (file: string, status: string) => (loaded: number, total: number) => {
+      fileBytes.set(file, { loaded, total: total || loaded || 1 });
+      let sumL = 0;
+      let sumT = 0;
+      for (const entry of fileBytes.values()) {
+        sumL += entry.loaded;
+        sumT += entry.total;
       }
-      throw err;
-    }
-  })();
+      const pct = sumT > 0 ? Math.min(96, Math.round((sumL / sumT) * 96)) : 0;
+      emitProgress(requestId, pct, file, status);
+    };
 
-  try {
-    const pipe = await whisperPipelinePromise;
-    return { pipe, device: whisperDevice };
-  } catch (err) {
-    whisperPipelinePromise = null;
+    const [cmvnBuf, tokensBuf, modelBuf] = await Promise.all([
+      fetchAndCacheAsset(cache, SENSEVOICE_URLS.cmvn, 'am.mvn', updateTotal('am.mvn', 'downloading')),
+      fetchAndCacheAsset(cache, SENSEVOICE_URLS.tokens, 'tokens.json', updateTotal('tokens.json', 'downloading')),
+      fetchAndCacheAsset(cache, SENSEVOICE_URLS.model, 'model_quant.onnx', updateTotal('model_quant.onnx', 'downloading')),
+    ]);
+
+    const cmvn = parseAmMvn(new TextDecoder().decode(cmvnBuf));
+    const tokens = JSON.parse(new TextDecoder().decode(tokensBuf)) as string[];
+
+    emitProgress(requestId, 98, 'model_quant.onnx', 'initializing');
+    const preferred = await detectDevice();
+    let session: ort.InferenceSession;
+    try {
+      session = await ort.InferenceSession.create(new Uint8Array(modelBuf), {
+        executionProviders: preferred === 'webgpu' ? ['webgpu', 'wasm'] : ['wasm'],
+      });
+      activeDevice = preferred;
+    } catch (err) {
+      if (preferred === 'webgpu') {
+        console.warn('[EchoLearning SenseVoice] WebGPU init failed; falling back to WASM:', err);
+        session = await ort.InferenceSession.create(new Uint8Array(modelBuf), {
+          executionProviders: ['wasm'],
+        });
+        activeDevice = 'wasm';
+      } else {
+        throw err;
+      }
+    }
+
+    emitProgress(requestId, 100, 'model_quant.onnx', 'ready');
+    return { session, cmvn, tokens, device: activeDevice };
+  })().catch((err) => {
+    loadedStatePromise = null;
     throw err;
-  }
-}
-
-function buildWordConfidencesFromOutput(
-  output: AutomaticSpeechRecognitionOutput,
-  tokenProbs: number[]
-): { wordConfidences: TranscribeWordConfidence[]; meanConfidence: number | null } {
-  const chunks = Array.isArray(output.chunks) ? output.chunks : [];
-  const words: string[] =
-    chunks.length > 0
-      ? chunks.map((c) => String(c.text || '').trim()).filter(Boolean)
-      : String(output.text || '')
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
-
-  if (words.length === 0) {
-    return { wordConfidences: [], meanConfidence: null };
-  }
-
-  const probs = tokenProbs.length > 0 ? tokenProbs : words.map(() => 0.85);
-  const wordConfidences: TranscribeWordConfidence[] = words.map((word, idx) => {
-    const start = Math.floor((idx * probs.length) / words.length);
-    const end = Math.max(start + 1, Math.floor(((idx + 1) * probs.length) / words.length));
-    let sum = 0;
-    let count = 0;
-    for (let p = start; p < end && p < probs.length; p += 1) {
-      sum += probs[p];
-      count += 1;
-    }
-    const probability = count > 0 ? Number((sum / count).toFixed(3)) : 0.85;
-    return { word, probability };
   });
 
-  const total = wordConfidences.reduce((s, item) => s + (item.probability ?? 0.85), 0);
-  const meanConfidence = Number((total / wordConfidences.length).toFixed(3));
-  return { wordConfidences, meanConfidence };
+  return loadedStatePromise;
 }
 
-async function runWhisper(
+const ortTensorFactory = {
+  float32: (data: Float32Array, dims: readonly number[]) =>
+    new ort.Tensor('float32', data, dims) as unknown as DisposableTensor,
+  int32: (data: Int32Array, dims: readonly number[]) =>
+    new ort.Tensor('int32', data, dims) as unknown as DisposableTensor,
+};
+
+async function runSenseVoice(
   requestId: string,
   pcmFloat32: Float32Array,
   language: LanguageCode,
   isFinal: boolean
 ) {
-  const { pipe, device } = await getWhisperPipeline(requestId);
-  const whisperLang = language === 'ja' ? 'japanese' : 'english';
+  const { session, cmvn, tokens, device } = await ensureSenseVoiceLoaded(requestId);
+  const runSession = session as unknown as {
+    run(feeds: Record<string, DisposableTensor>): Promise<Record<string, DisposableTensor>>;
+  };
 
   if (!isFinal) {
-    const out = (await pipe(pcmFloat32, {
-      language: whisperLang,
-      task: 'transcribe',
-      return_timestamps: false,
-    })) as AutomaticSpeechRecognitionOutput;
-    return {
-      device,
-      text: String(out.text || '').trim(),
-    };
+    const out = await runInferenceWithTensorDisposal({
+      session: runSession,
+      createTensor: ortTensorFactory,
+      pcmChunk: pcmFloat32,
+      language,
+      cmvn,
+      tokens,
+    });
+    return { device, text: out.text };
   }
 
-  const confProc = new TokenConfidenceLogitsProcessor();
-  const procList = new LogitsProcessorList();
-  procList.push(confProc);
+  const vadChunks = splitPcmByVad(pcmFloat32, {
+    sampleRate: 16000,
+    targetChunkSec: 20,
+    maxChunkSec: 25,
+  });
 
-  let out: AutomaticSpeechRecognitionOutput;
-  try {
-    out = (await pipe(pcmFloat32, {
-      language: whisperLang,
-      task: 'transcribe',
-      return_timestamps: 'word',
-      chunk_length_s: 30,
-      stride_length_s: 5,
-      logits_processor: procList,
-    })) as AutomaticSpeechRecognitionOutput;
-  } catch {
-    out = (await pipe(pcmFloat32, {
-      language: whisperLang,
-      task: 'transcribe',
-      return_timestamps: false,
-      chunk_length_s: 30,
-      stride_length_s: 5,
-    })) as AutomaticSpeechRecognitionOutput;
+  const texts: string[] = [];
+  const allWordConfs: TranscribeWordConfidence[] = [];
+
+  for (const chunk of vadChunks) {
+    const res = await runInferenceWithTensorDisposal({
+      session: runSession,
+      createTensor: ortTensorFactory,
+      pcmChunk: chunk.samples,
+      language,
+      cmvn,
+      tokens,
+    });
+    if (res.text) texts.push(res.text);
+    if (res.wordConfidences.length > 0) allWordConfs.push(...res.wordConfidences);
   }
 
-  const { wordConfidences, meanConfidence } = buildWordConfidencesFromOutput(
-    out,
-    confProc.probs
-  );
+  const sep = language === 'ja' ? '' : ' ';
+  const combinedText = texts.join(sep).trim();
+  const meanConfidence =
+    allWordConfs.length > 0
+      ? Number(
+          (
+            allWordConfs.reduce((s, w) => s + (w.probability ?? 0), 0) /
+            allWordConfs.length
+          ).toFixed(3)
+        )
+      : null;
 
   return {
     device,
-    text: String(out.text || '').trim(),
-    wordConfidences,
+    text: combinedText,
+    wordConfidences: allWordConfs,
     meanConfidence,
   };
 }
 
 async function clearCachedModels() {
   try {
-    if (whisperPipelinePromise) {
-      const pipe = await whisperPipelinePromise.catch(() => null);
-      await pipe?.dispose?.().catch(() => {});
-      whisperPipelinePromise = null;
+    if (loadedStatePromise) {
+      const state = await loadedStatePromise.catch(() => null);
+      await state?.session?.release?.().catch(() => {});
+      loadedStatePromise = null;
     }
     if (typeof caches !== 'undefined') {
-      await caches.delete(TRANSFORMERS_CACHE_NAME);
+      await Promise.all([
+        caches.delete(SENSEVOICE_CACHE_NAME).catch(() => false),
+        caches.delete(LEGACY_TRANSFORMERS_CACHE_NAME).catch(() => false),
+      ]);
     }
   } catch {
     // Best-effort cleanup
   }
 }
 
+export interface SerializedRunner {
+  enqueuePreview<T>(
+    previewId: string,
+    task: () => Promise<T>
+  ): Promise<{ skipped: true } | { skipped: false; value: T }>;
+  enqueueFinal<T>(task: () => Promise<T>): Promise<T>;
+  getPendingCount(): number;
+}
+
+/**
+ * Single-flight async serializer ensuring `ort.InferenceSession.run()` is NEVER
+ * invoked concurrently. Queued preview jobs are skipped immediately if a newer
+ * preview or a final pass has already been enqueued.
+ */
+export function createSerializedRunner(): SerializedRunner {
+  let chain: Promise<void> = Promise.resolve();
+  let latestPreviewId: string | null = null;
+  let pendingFinalCount = 0;
+  let pendingCount = 0;
+
+  return {
+    enqueuePreview<T>(
+      previewId: string,
+      task: () => Promise<T>
+    ): Promise<{ skipped: true } | { skipped: false; value: T }> {
+      latestPreviewId = previewId;
+      pendingCount += 1;
+      return new Promise((resolve, reject) => {
+        const job = async () => {
+          try {
+            if (pendingFinalCount > 0 || latestPreviewId !== previewId) {
+              resolve({ skipped: true });
+              return;
+            }
+            const value = await task();
+            resolve({ skipped: false, value });
+          } catch (err) {
+            reject(err);
+          } finally {
+            pendingCount = Math.max(0, pendingCount - 1);
+          }
+        };
+        chain = chain.then(job, job);
+      });
+    },
+    enqueueFinal<T>(task: () => Promise<T>): Promise<T> {
+      pendingFinalCount += 1;
+      pendingCount += 1;
+      return new Promise((resolve, reject) => {
+        const job = async () => {
+          try {
+            const value = await task();
+            resolve(value);
+          } catch (err) {
+            reject(err);
+          } finally {
+            pendingFinalCount = Math.max(0, pendingFinalCount - 1);
+            pendingCount = Math.max(0, pendingCount - 1);
+          }
+        };
+        chain = chain.then(job, job);
+      });
+    },
+    getPendingCount() {
+      return pendingCount;
+    },
+  };
+}
+
+const inferenceQueue = createSerializedRunner();
+
+if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') {
 self.addEventListener('message', (event: MessageEvent<LocalAsrWorkerRequest>) => {
   const msg = event.data;
   if (!msg || !msg.id) return;
@@ -337,35 +503,52 @@ self.addEventListener('message', (event: MessageEvent<LocalAsrWorkerRequest>) =>
   void (async () => {
     try {
       if (msg.type === 'init') {
-        applyEnvConfig(msg.wasmBaseUrl);
+        applyOrtEnv(msg.wasmBaseUrl);
         const device = await detectDevice();
         self.postMessage({ id: msg.id, ok: true, device } satisfies LocalAsrWorkerResponse);
         return;
       }
 
       if (msg.type === 'checkCacheStatus') {
-        const cached = await checkModelCached();
+        const cached = await checkSenseVoiceCached();
         self.postMessage({ id: msg.id, ok: true, cached } satisfies LocalAsrWorkerResponse);
         return;
       }
 
       if (msg.type === 'loadModel') {
-        applyEnvConfig(msg.wasmBaseUrl);
-        const { device } = await getWhisperPipeline(msg.id);
+        applyOrtEnv(msg.wasmBaseUrl);
+        const { device } = await ensureSenseVoiceLoaded(msg.id);
         self.postMessage({ id: msg.id, ok: true, cached: true, device } satisfies LocalAsrWorkerResponse);
         return;
       }
 
       if (msg.type === 'transcribeChunk') {
         const pcm = new Float32Array(msg.pcm);
-        const res = await runWhisper(msg.id, pcm, msg.language, false);
-        self.postMessage({ id: msg.id, ok: true, ...res } satisfies LocalAsrWorkerResponse);
+        const queued = await inferenceQueue.enqueuePreview(msg.id, () =>
+          runSenseVoice(msg.id, pcm, msg.language, false)
+        );
+        if (queued.skipped) {
+          self.postMessage({
+            id: msg.id,
+            ok: true,
+            skipped: true,
+            text: '',
+          } satisfies LocalAsrWorkerResponse);
+        } else {
+          self.postMessage({
+            id: msg.id,
+            ok: true,
+            ...queued.value,
+          } satisfies LocalAsrWorkerResponse);
+        }
         return;
       }
 
       if (msg.type === 'transcribeFinal') {
         const pcm = new Float32Array(msg.pcm);
-        const res = await runWhisper(msg.id, pcm, msg.language, true);
+        const res = await inferenceQueue.enqueueFinal(() =>
+          runSenseVoice(msg.id, pcm, msg.language, true)
+        );
         self.postMessage({ id: msg.id, ok: true, ...res } satisfies LocalAsrWorkerResponse);
         return;
       }
@@ -390,3 +573,4 @@ self.addEventListener('message', (event: MessageEvent<LocalAsrWorkerRequest>) =>
     }
   })();
 });
+}

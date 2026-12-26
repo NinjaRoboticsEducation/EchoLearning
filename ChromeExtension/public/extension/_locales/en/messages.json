@@ -1,10 +1,10 @@
 {
   "extName": {
-    "message": "EchoLearning — YouTube Shadowing & Pronunciation Coach",
+    "message": "EchoLearning — AI YouTube Shadowing & Speaking Coach",
     "description": "Extension name shown in Chrome Web Store and chrome://extensions"
   },
   "extDesc": {
-    "message": "Turn YouTube into speaking practice. Shadow English & Japanese with transcripts, Furigana and pronunciation feedback.",
+    "message": "Stop just reading YouTube subtitles. Practice English & Japanese speaking with honest AI voice coaching and live Q&A.",
     "description": "Short description shown in Chrome Web Store (max 132 chars)"
   },
   "actionTitle": {

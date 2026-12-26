@@ -88,7 +88,24 @@ export interface AppTranslations {
     fallbackExtractingCaptions: string;
     fallbackGeneratedBanner: (model: string) => string;
     fallbackNoCaptionsError: (model: string) => string;
+    noCaptionsExtractedError: string;
+    balancedUnavailableFallback: (model: string) => string;
     youtubeSubtitlesBadge: string;
+    subtitleTierLabel: string;
+    tierLocal: string;
+    tierBalanced: string;
+    tierHigh: string;
+    tierLocalHint: string;
+    tierBalancedHint: string;
+    tierHighHint: string;
+    noCaptionsHint: string;
+    downgradeHighToBalanced: string;
+    downgradeBalancedToLocal: string;
+    balancedChunkProgress: (done: number, total: number, model: string) => string;
+    localProcessingProgress: string;
+    enableOfflineTranslator: string;
+    offlineTranslatorDownloading: (pct: number) => string;
+    offlineTranslatorReady: string;
   };
   activeBanner: {
     detectedTitle: string;
@@ -104,6 +121,7 @@ export interface AppTranslations {
     drawerOpenAria: string;
     drawerCloseAria: string;
     foldDrawer: string;
+    interactiveQaBtn: string;
   };
   player: {
     prevSegment: string;
@@ -134,6 +152,9 @@ export interface AppTranslations {
   reader: {
     title: (count: number) => string;
     furiganaBtn: string;
+    translationBtn: string;
+    translatingNotice: string;
+    translationUnavailableHint: string;
     autoSyncBtn: string;
     resetToActive: string;
     resetToActiveTitle: string;
@@ -228,6 +249,7 @@ export interface AppTranslations {
     localWhisperBadge: string;
     localWhisperPlaceholder: string;
     finalizingLocalWhisper: string;
+    warmingUpSenseVoice: string;
     reportDifficultyRegular: string;
     reportDifficultyHard: string;
   };
@@ -254,6 +276,8 @@ export interface AppTranslations {
     pronunciation: string;
     fluency: string;
     prosody: string;
+    qaBadge: string;
+    qaOnlyMode: string;
   };
   settings: {
     strictLiteralTitle: string;
@@ -313,6 +337,7 @@ export interface AppTranslations {
     hideKeyAria: string;
     showKeyAria: string;
     modelYoutube: string;
+    modelSubtitleLite: string;
     modelLiveAsr: string;
     modelTranscribe: string;
     modelDictionary: string;
@@ -330,6 +355,55 @@ export interface AppTranslations {
     deniedTitle: string;
     deniedFallback: string;
     privacyFooter: string;
+  };
+  qa: {
+    tabShadowing: string;
+    tabQa: string;
+    title: string;
+    launcherDesc: string;
+    questionCountLabel: string;
+    questionsPill: (count: number) => string;
+    quotaNote: string;
+    startBtn: string;
+    generatingMsg: string;
+    evaluatingMsg: string;
+    replayQuestion: string;
+    peekTranscript: string;
+    listenContent: string;
+    stopListening: string;
+    scopeSummary: (start: string, end: string, segCount: number, qCount: number) => string;
+    openMicSetup: string;
+    permissionDeniedHint: string;
+    voiceMode: string;
+    typeAnswer: string;
+    recordAnswer: string;
+    stopAnswer: string;
+    transcribing: string;
+    liveListeningLabel: string;
+    reviewVoiceHint: string;
+    voiceTextareaAria: string;
+    voicePlaceholder: string;
+    textPlaceholder: string;
+    nextBtn: string;
+    finishBtn: string;
+    retakeBtn: string;
+    reportTitle: string;
+    cloudBadge: string;
+    localNanoBadge: string;
+    textOnlyNormalizedNote: string;
+    pillarComprehension: string;
+    pillarAccuracy: string;
+    pillarExpression: string;
+    pillarFluency: string;
+    statusStrong: string;
+    statusPartial: string;
+    statusMissed: string;
+    yourAnswerLabel: string;
+    noAnswerRecorded: string;
+    modelAnswerLabel: string;
+    micDeniedHint: string;
+    generateError: string;
+    evaluateError: string;
   };
 }
 
@@ -419,7 +493,29 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
         `Generated using script-generated YouTube subtitles because ${model} was temporarily unavailable.`,
       fallbackNoCaptionsError: (model) =>
         `${model} is temporarily unavailable and no YouTube subtitles could be extracted for this video. Please try again shortly.`,
+      noCaptionsExtractedError:
+        'No YouTube subtitles could be extracted for this video. Try High Accuracy mode or open the video in a YouTube tab first.',
+      balancedUnavailableFallback: (model) =>
+        `${model} was temporarily unavailable after 4 attempts — switched to YouTube Subtitle (local offline).`,
       youtubeSubtitlesBadge: 'YouTube Subtitles',
+      subtitleTierLabel: 'Subtitle Quality',
+      tierLocal: 'Local',
+      tierBalanced: 'Balanced',
+      tierHigh: 'High Accuracy',
+      tierLocalHint: '0 Gemini calls · YouTube captions + offline Furigana',
+      tierBalancedHint: 'Default · Paragraph-window cleanup via gemini-3.5-flash-lite',
+      tierHighHint: 'Full-video multimodal scan via gemini-4-hydrogen (medium thinking)',
+      noCaptionsHint:
+        'No YouTube captions detected for this video. High Accuracy mode is recommended.',
+      downgradeHighToBalanced:
+        'Quota reached on High Accuracy — stepped down to Balanced mode.',
+      downgradeBalancedToLocal: 'Offline Mode · Quota Reached',
+      balancedChunkProgress: (done, total, model) =>
+        `Refining captions chunk ${done}/${total} with ${model}...`,
+      localProcessingProgress: 'Processing captions locally (0 Gemini calls)...',
+      enableOfflineTranslator: 'Enable Offline Translator',
+      offlineTranslatorDownloading: (pct) => `Downloading translator pack (${pct}%)...`,
+      offlineTranslatorReady: 'Offline translator enabled.',
     },
     activeBanner: {
       detectedTitle: 'Active YouTube Tab Detected',
@@ -435,6 +531,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       drawerOpenAria: 'Open AI Shadowing Practice drawer',
       drawerCloseAria: 'Fold AI Shadowing Practice drawer',
       foldDrawer: 'Fold',
+      interactiveQaBtn: 'Interactive Q&A',
     },
     player: {
       prevSegment: 'Previous segment',
@@ -465,6 +562,9 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
     reader: {
       title: (count) => `Transcript Reader (${count})`,
       furiganaBtn: '振り仮名 Furigana',
+      translationBtn: 'Translation',
+      translatingNotice: 'Translating...',
+      translationUnavailableHint: 'No offline translation pack available yet.',
       autoSyncBtn: 'Auto-Sync',
       resetToActive: 'Reset to Active',
       resetToActiveTitle: 'Reset selection to only the currently active segment',
@@ -553,12 +653,12 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       difficultyRegular: 'Regular',
       difficultyHard: 'Hard',
       difficultyRegularTag: 'Live AI · Supportive',
-      difficultyHardTag: 'Local Whisper · Honest',
+      difficultyHardTag: 'SenseVoice INT8 · Honest',
       difficultyRegularDesc:
         'Gemini Live streams captions in real time and smooths minor slips for fluency (with optional Strict Literal pass).',
       difficultyHardDesc:
-        'Local Whisper-base runs privately in Chrome (WebGPU/WASM) and flags uncertain words with zero cloud smoothing.',
-      modelDownloadTitleHard: 'One-Time Local Whisper Download (~77 MB)',
+        'Local SenseVoice-Small (INT8) runs privately in Chrome (WebGPU/WASM) with literal woitn decoding and CTC word confidence.',
+      modelDownloadTitleHard: 'One-Time SenseVoice-Small Download (~230 MB)',
       modelDownloadDescHard:
         'Runs 100% privately in your browser via WebGPU/WASM and works offline after caching.',
       downloadAndActivate: 'Download & Activate',
@@ -566,11 +666,12 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       readyOfflineBadge: 'Ready Offline',
       hfPermissionDenied: 'Permission to download model weights from Hugging Face was declined.',
       modelLoadFailed: 'Failed to download or initialize local AI model.',
-      localWhisperBadge: 'Local Whisper (Offline)',
-      localWhisperPlaceholder: 'Transcribing locally in Chrome every ~2s...',
-      finalizingLocalWhisper: 'Running full-clip local Whisper pass with word confidences...',
+      localWhisperBadge: 'SenseVoice-Small (Offline)',
+      localWhisperPlaceholder: 'Transcribing locally in Chrome (~1.8s)...',
+      finalizingLocalWhisper: 'Running SenseVoice CTC pass with word confidences...',
+      warmingUpSenseVoice: 'Warming up SenseVoice...',
       reportDifficultyRegular: 'Regular · Gemini Live',
-      reportDifficultyHard: 'Hard · Local Whisper',
+      reportDifficultyHard: 'Hard · SenseVoice INT8',
     },
     vocabulary: {
       filterAria: 'Filter vocabulary by language',
@@ -595,6 +696,8 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       pronunciation: 'Pronunc.',
       fluency: 'Fluency',
       prosody: 'Prosody',
+      qaBadge: 'Q&A',
+      qaOnlyMode: 'Interactive Q&A',
     },
     settings: {
       strictLiteralTitle: 'Strict Literal Recognition',
@@ -647,7 +750,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       clearLocalModelsBtn: 'Clear Local AI Models',
       clearingLocalModels: 'Clearing Local AI Models...',
       clearedNotice: 'Cleared TTS & dictionary caches (lessons, vocabulary, and history preserved).',
-      clearedLocalModelsNotice: 'Cleared cached local Whisper / Phoneme ONNX models.',
+      clearedLocalModelsNotice: 'Cleared cached local SenseVoice / legacy ONNX models.',
       backupDescPrefix: 'Export or restore your lessons, vocabulary, and practice reports as a',
       backupDescSuffix: 'JSON backup (100% compatible with the EchoLearning Web App).',
     },
@@ -657,6 +760,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       hideKeyAria: 'Hide API key',
       showKeyAria: 'Show API key',
       modelYoutube: 'Transcript & Coaching',
+      modelSubtitleLite: 'Balanced Subtitles & Q&A',
       modelLiveAsr: 'Live Streaming ASR',
       modelTranscribe: 'Batch Transcription',
       modelDictionary: 'Dictionary Lookup',
@@ -677,6 +781,59 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
         'Click the site-settings icon in Chrome’s address bar, set Microphone to Allow, and try again.',
       privacyFooter:
         'Audio is captured only while you press Record and stays on-device unless you use your own Gemini API key for transcription/coaching.',
+    },
+    qa: {
+      tabShadowing: 'Shadowing Report',
+      tabQa: 'Q&A Report',
+      title: 'Interactive Q&A',
+      launcherDesc:
+        'Check your comprehension across the full video with topic-spanning questions answered by voice or text.',
+      questionCountLabel: 'Number of questions',
+      questionsPill: (count) => `${count} Qs`,
+      quotaNote: 'Uses ≤ 2 Gemini text calls (or 0 with offline Gemini Nano).',
+      startBtn: 'Start Interactive Q&A',
+      generatingMsg: 'Building topic-spanning questions...',
+      evaluatingMsg: 'Evaluating all answers...',
+      replayQuestion: 'Replay Question',
+      peekTranscript: 'Peek at Transcript',
+      listenContent: 'Listen to the content',
+      stopListening: 'Stop listening',
+      scopeSummary: (start, end, segCount, qCount) =>
+        `Scope: ${start} – ${end} (${segCount} ${segCount === 1 ? 'sentence' : 'sentences'}) · ${qCount} ${qCount === 1 ? 'question' : 'questions'}`,
+      openMicSetup: 'Open Mic Setup',
+      permissionDeniedHint:
+        'Microphone permission is blocked. Open Mic Setup to allow access, or switch to Type Answer.',
+      voiceMode: 'Voice',
+      typeAnswer: 'Type Answer',
+      recordAnswer: 'Record Answer',
+      stopAnswer: 'Stop Recording',
+      transcribing: 'Transcribing...',
+      liveListeningLabel: 'Live transcribing...',
+      reviewVoiceHint: 'Review or edit your recognized answer below before continuing.',
+      voiceTextareaAria: 'Recognized voice answer',
+      voicePlaceholder: 'Press Record and answer in your own words.',
+      textPlaceholder: 'Type your answer here...',
+      nextBtn: 'Next',
+      finishBtn: 'Finish & Evaluate',
+      retakeBtn: 'Retake Q&A',
+      reportTitle: 'Q&A Evaluation Report',
+      cloudBadge: 'Cloud Lite',
+      localNanoBadge: 'Local Nano',
+      textOnlyNormalizedNote:
+        'Text-only session: Confidence & Fluency marked N/A and remaining weights re-normalized to 100%.',
+      pillarComprehension: 'Comprehension',
+      pillarAccuracy: 'Accuracy',
+      pillarExpression: 'Expression',
+      pillarFluency: 'Fluency',
+      statusStrong: 'Strong',
+      statusPartial: 'Partial',
+      statusMissed: 'Missed',
+      yourAnswerLabel: 'Your Answer',
+      noAnswerRecorded: '(No answer recorded)',
+      modelAnswerLabel: 'Model Answer',
+      micDeniedHint: 'Microphone unavailable. Switched to Type Answer mode.',
+      generateError: 'Failed to generate Q&A questions.',
+      evaluateError: 'Failed to evaluate Q&A answers.',
     },
   },
 
@@ -765,7 +922,29 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
         `${model} が一時的に利用できなかったため、スクリプトで取得した YouTube 字幕を使用して作成しました。`,
       fallbackNoCaptionsError: (model) =>
         `${model} が一時的に利用できず、この動画の YouTube 字幕も取得できませんでした。しばらくしてからもう一度お試しください。`,
+      noCaptionsExtractedError:
+        'この動画から YouTube 字幕を取得できませんでした。「高精度」モードを試すか、YouTube タブで動画を開いてください。',
+      balancedUnavailableFallback: (model) =>
+        `${model} が 4 回の試行後も混雑していたため、YouTube 字幕（ローカルオフライン）に切り替えました。`,
       youtubeSubtitlesBadge: 'YouTube 字幕',
+      subtitleTierLabel: '字幕生成モード',
+      tierLocal: 'ローカル',
+      tierBalanced: 'バランス',
+      tierHigh: '高精度',
+      tierLocalHint: 'Gemini API 0 回・YouTube 字幕＋オフライン振り仮名',
+      tierBalancedHint: '標準・gemini-3.5-flash-lite による段落単位補正',
+      tierHighHint: 'gemini-4-hydrogen による動画全体の音声解析（中程度思考）',
+      noCaptionsHint:
+        'この動画には利用可能な YouTube 字幕が見つかりませんでした。「高精度」モードをおすすめします。',
+      downgradeHighToBalanced:
+        '高精度枠の上限に達したため、「バランス」モードに切り替えました。',
+      downgradeBalancedToLocal: 'オフラインモード · クォータ上限',
+      balancedChunkProgress: (done, total, model) =>
+        `${model} で字幕チャンク ${done}/${total} を補正中…`,
+      localProcessingProgress: '字幕をローカルで処理中（Gemini 通信 0 回）…',
+      enableOfflineTranslator: 'オフライン翻訳を有効化',
+      offlineTranslatorDownloading: (pct) => `翻訳パックをダウンロード中 (${pct}%)…`,
+      offlineTranslatorReady: 'オフライン翻訳を有効にしました。',
     },
     activeBanner: {
       detectedTitle: '開いている YouTube タブを検出',
@@ -781,6 +960,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       drawerOpenAria: 'AI シャドーイング練習パネルを開く',
       drawerCloseAria: 'AI シャドーイング練習パネルを閉じる',
       foldDrawer: '閉じる',
+      interactiveQaBtn: '理解度 Q&A',
     },
     player: {
       prevSegment: '前のセグメント',
@@ -811,6 +991,9 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
     reader: {
       title: (count) => `字幕リーダー (${count})`,
       furiganaBtn: '振り仮名',
+      translationBtn: '翻訳',
+      translatingNotice: '翻訳中…',
+      translationUnavailableHint: 'オフライン翻訳パックはまだ利用できません。',
       autoSyncBtn: '自動追従',
       resetToActive: '再生行のみに戻す',
       resetToActiveTitle: '選択範囲を現在再生中の1文のみに戻す',
@@ -899,12 +1082,12 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       difficultyRegular: 'レギュラー',
       difficultyHard: 'ハード',
       difficultyRegularTag: 'Live AI · サポート',
-      difficultyHardTag: 'ローカル Whisper · 正直',
+      difficultyHardTag: 'SenseVoice INT8 · 正直',
       difficultyRegularDesc:
         'Gemini Live がリアルタイム字幕を表示し、軽い言い淀みを補いながら流暢さを育てます（厳格文字起こしパス対応）。',
       difficultyHardDesc:
-        'ローカル Whisper-base が Chrome 内で動作し、クラウド補正なしで不確かな語句をそのまま検出します。',
-      modelDownloadTitleHard: '初回ローカル Whisper ダウンロード（約 77 MB）',
+        'ローカル SenseVoice-Small (INT8) が Chrome 内で動作し、woitn 原文デコードと CTC 語句信頼度を返します。',
+      modelDownloadTitleHard: '初回 SenseVoice-Small ダウンロード（約 230 MB）',
       modelDownloadDescHard:
         'ブラウザ内で WebGPU/WASM により 100% 完結し、キャッシュ後はオフラインで動作します。',
       downloadAndActivate: 'ダウンロードして有効化',
@@ -912,11 +1095,12 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       readyOfflineBadge: 'オフライン対応済み',
       hfPermissionDenied: 'Hugging Face からのモデル取得権限が許可されませんでした。',
       modelLoadFailed: 'ローカル AI モデルの読み込みに失敗しました。',
-      localWhisperBadge: 'ローカル Whisper（オフライン）',
-      localWhisperPlaceholder: 'Chrome 内で約2秒ごとにローカル文字起こし中…',
-      finalizingLocalWhisper: '録音全体でローカル Whisper 精密解析（語句信頼度付き）を実行中…',
+      localWhisperBadge: 'SenseVoice-Small（オフライン）',
+      localWhisperPlaceholder: 'Chrome 内で約1.8秒ごとにローカル文字起こし中…',
+      finalizingLocalWhisper: 'SenseVoice CTC 解析（語句信頼度付き）を実行中…',
+      warmingUpSenseVoice: 'SenseVoice を準備中…',
       reportDifficultyRegular: 'レギュラー · Gemini Live',
-      reportDifficultyHard: 'ハード · ローカル Whisper',
+      reportDifficultyHard: 'ハード · SenseVoice INT8',
     },
     vocabulary: {
       filterAria: '言語で単語を絞り込む',
@@ -941,6 +1125,8 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       pronunciation: '発音',
       fluency: '流暢さ',
       prosody: '韻律',
+      qaBadge: 'Q&A',
+      qaOnlyMode: '理解度 Q&A',
     },
     settings: {
       strictLiteralTitle: '厳密リテラル音声認識',
@@ -993,7 +1179,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       clearLocalModelsBtn: 'ローカル AI モデルを削除',
       clearingLocalModels: 'ローカル AI モデルを削除中…',
       clearedNotice: 'TTS・辞書キャッシュを削除しました（教材・単語帳・履歴は保持されます）。',
-      clearedLocalModelsNotice: 'キャッシュ済みローカル Whisper・音素モデルを削除しました。',
+      clearedLocalModelsNotice: 'キャッシュ済みローカル SenseVoice・旧モデルを削除しました。',
       backupDescPrefix: '教材・単語帳・診断履歴を',
       backupDescSuffix: '形式の JSON で書き出し／復元できます（Web アプリと 100% 互換）。',
     },
@@ -1003,6 +1189,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       hideKeyAria: 'API キーを隠す',
       showKeyAria: 'API キーを表示',
       modelYoutube: '字幕生成・音声コーチング',
+      modelSubtitleLite: 'バランス字幕・Q&A',
       modelLiveAsr: 'リアルタイム音声認識',
       modelTranscribe: '高精度バッチ文字起こし',
       modelDictionary: '辞書検索',
@@ -1023,6 +1210,59 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
         'Chrome のアドレスバー左のアイコンから「マイク」を「許可」に変更し、もう一度お試しください。',
       privacyFooter:
         '音声は録音ボタンを押している間だけ取得され、文字起こしや指導にご自身の Gemini API キーを使用する場合を除き端末外へ送信されません。',
+    },
+    qa: {
+      tabShadowing: 'シャドーイング評価',
+      tabQa: 'Q&A 評価',
+      title: '対話型 Q&A',
+      launcherDesc:
+        '動画全体のトピックから出題される質問に、音声またはテキストで答えて理解度を確認できます。',
+      questionCountLabel: '出題数',
+      questionsPill: (count) => `${count} 問`,
+      quotaNote: 'Gemini テキスト通信は最大 2 回（オフライン Nano 時は 0 回）。',
+      startBtn: '対話型 Q&A を開始',
+      generatingMsg: '動画全体のトピックから質問を作成中…',
+      evaluatingMsg: 'すべての回答を一括採点中…',
+      replayQuestion: '質問をもう一度聞く',
+      peekTranscript: '字幕を確認',
+      listenContent: '元の音声を聴く',
+      stopListening: '再生を停止',
+      scopeSummary: (start, end, segCount, qCount) =>
+        `範囲: ${start} – ${end}（${segCount} 文） · ${qCount} 問`,
+      openMicSetup: 'マイク設定を開く',
+      permissionDeniedHint:
+        'マイク権限がブロックされています。「マイク設定を開く」から許可するか、テキスト入力をご利用ください。',
+      voiceMode: '音声',
+      typeAnswer: 'テキスト入力',
+      recordAnswer: '回答を録音',
+      stopAnswer: '録音停止',
+      transcribing: '文字起こし中…',
+      liveListeningLabel: 'リアルタイム文字起こし中…',
+      reviewVoiceHint: '送信前に認識された回答を確認・修正できます。',
+      voiceTextareaAria: '音声認識された回答',
+      voicePlaceholder: '録音ボタンを押して自分の言葉で答えてください。',
+      textPlaceholder: 'ここに回答を入力…',
+      nextBtn: '次へ',
+      finishBtn: '完了して採点',
+      retakeBtn: 'もう一度挑戦',
+      reportTitle: 'Q&A 理解度レポート',
+      cloudBadge: 'クラウド軽量',
+      localNanoBadge: 'ローカル Nano',
+      textOnlyNormalizedNote:
+        'テキスト回答のみのため「自信・流暢さ」は N/A とし、残りの配点を 100% に再配分しました。',
+      pillarComprehension: '理解・想起',
+      pillarAccuracy: '正確・網羅',
+      pillarExpression: '表現・文法',
+      pillarFluency: '自信・流暢さ',
+      statusStrong: '良好',
+      statusPartial: '一部達成',
+      statusMissed: '要復習',
+      yourAnswerLabel: 'あなたの回答',
+      noAnswerRecorded: '（回答なし）',
+      modelAnswerLabel: '模範解答',
+      micDeniedHint: 'マイクが利用できないため、テキスト入力に切り替えました。',
+      generateError: 'Q&A 質問の作成に失敗しました。',
+      evaluateError: 'Q&A 回答の採点に失敗しました。',
     },
   },
 
@@ -1111,7 +1351,29 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
         `由於 ${model} 暫時無法使用，此教材已改用腳本擷取的 YouTube 字幕產生。`,
       fallbackNoCaptionsError: (model) =>
         `${model} 暫時無法使用，且此影片沒有可用的 YouTube 字幕。請稍後再試。`,
+      noCaptionsExtractedError:
+        '無法從此影片擷取 YouTube 字幕。請改用「高準確度」模式，或先在 YouTube 分頁開啟此影片。',
+      balancedUnavailableFallback: (model) =>
+        `${model} 在重試 4 次後仍暫時忙碌中，已自動切換為 YouTube 字幕（本機離線）。`,
       youtubeSubtitlesBadge: 'YouTube 字幕',
+      subtitleTierLabel: '字幕品質模式',
+      tierLocal: '本機離線',
+      tierBalanced: '平衡',
+      tierHigh: '高準確度',
+      tierLocalHint: '0 次 Gemini 呼叫 · YouTube 字幕與離線假名',
+      tierBalancedHint: '預設 · 使用 gemini-3.5-flash-lite 段落修正',
+      tierHighHint: '使用 gemini-4-hydrogen 進行完整影片多模態解析（中等思考）',
+      noCaptionsHint:
+        '未偵測到此影片的 YouTube 字幕，建議改用「高準確度」模式產生逐字稿。',
+      downgradeHighToBalanced:
+        '「高準確度」額度已達上限，已自動切換為「平衡」模式。',
+      downgradeBalancedToLocal: '離線模式 · 額度已達上限',
+      balancedChunkProgress: (done, total, model) =>
+        `正在使用 ${model} 校對第 ${done}/${total} 段字幕…`,
+      localProcessingProgress: '正在本機處理字幕（0 次 Gemini 呼叫）…',
+      enableOfflineTranslator: '啟用離線翻譯',
+      offlineTranslatorDownloading: (pct) => `正在下載翻譯套件（${pct}%）…`,
+      offlineTranslatorReady: '離線翻譯已啟用。',
     },
     activeBanner: {
       detectedTitle: '偵測到目前開啟的 YouTube 分頁',
@@ -1127,6 +1389,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       drawerOpenAria: '展開 AI 跟讀練習抽屜',
       drawerCloseAria: '收合 AI 跟讀練習抽屜',
       foldDrawer: '收合',
+      interactiveQaBtn: '互動問答',
     },
     player: {
       prevSegment: '上一段落',
@@ -1157,6 +1420,9 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
     reader: {
       title: (count) => `逐字稿閱讀器 (${count})`,
       furiganaBtn: '日文假名',
+      translationBtn: '翻譯',
+      translatingNotice: '翻譯中…',
+      translationUnavailableHint: '目前尚未有可用的離線翻譯套件。',
       autoSyncBtn: '自動捲動同步',
       resetToActive: '僅保留目前段落',
       resetToActiveTitle: '將練習範圍重設為目前播放的單一句子',
@@ -1240,23 +1506,24 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       difficultyRegular: '一般',
       difficultyHard: '困難',
       difficultyRegularTag: '雲端即時 AI · 溫和',
-      difficultyHardTag: '本地 Whisper · 誠實',
+      difficultyHardTag: 'SenseVoice INT8 · 誠實',
       difficultyRegularDesc:
         '使用 Gemini Live 即時顯示字幕並包容輕微口誤（支援嚴格逐字校正），培養說話流暢度。',
       difficultyHardDesc:
-        '於 Chrome 內透過 WebGPU/WASM 本地執行 Whisper-base，零雲端修飾並誠實標記不確定字詞。',
-      modelDownloadTitleHard: '首次下載本地 Whisper 模型（約 77 MB）',
+        '於 Chrome 內透過 WebGPU/WASM 本機執行 SenseVoice-Small (INT8)，採 woitn 逐字解碼並回傳 CTC 信心度。',
+      modelDownloadTitleHard: '首次下載 SenseVoice-Small 模型（約 230 MB）',
       modelDownloadDescHard: '於瀏覽器本地 100% 私密執行，快取後即可離線使用。',
       downloadAndActivate: '下載並啟用',
       downloadingModelProgress: (pct) => `正在下載本地 AI 模型… ${pct}%`,
       readyOfflineBadge: '可離線使用',
       hfPermissionDenied: '未授予從 Hugging Face 下載模型權重的權限。',
       modelLoadFailed: '本地 AI 模型下載或初始化失敗。',
-      localWhisperBadge: '本地 Whisper（離線）',
-      localWhisperPlaceholder: '正在 Chrome 內每 2 秒本地轉錄中…',
-      finalizingLocalWhisper: '正在執行完整錄音的本地 Whisper 精細辨識與信心度計算…',
+      localWhisperBadge: 'SenseVoice-Small（離線）',
+      localWhisperPlaceholder: '正在 Chrome 內約每 1.8 秒本機轉錄中…',
+      finalizingLocalWhisper: '正在執行 SenseVoice CTC 辨識與信心度計算…',
+      warmingUpSenseVoice: '正在暖機 SenseVoice…',
       reportDifficultyRegular: '一般 · Gemini Live',
-      reportDifficultyHard: '困難 · 本地 Whisper',
+      reportDifficultyHard: '困難 · SenseVoice INT8',
     },
     vocabulary: {
       filterAria: '依語言篩選詞彙',
@@ -1281,6 +1548,8 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       pronunciation: '發音',
       fluency: '流暢',
       prosody: '語調',
+      qaBadge: 'Q&A',
+      qaOnlyMode: '互動問答',
     },
     settings: {
       strictLiteralTitle: '嚴格逐字辨識模式（不自動修正）',
@@ -1332,7 +1601,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       clearLocalModelsBtn: '清除本地 AI 模型',
       clearingLocalModels: '正在清除本地 AI 模型…',
       clearedNotice: '已清除 TTS 語音與詞典快取（課程、詞彙與練習紀錄皆完整保留）。',
-      clearedLocalModelsNotice: '已清除快取的本地 Whisper 與音素 ONNX 模型。',
+      clearedLocalModelsNotice: '已清除快取的本機 SenseVoice 與舊版 ONNX 模型。',
       backupDescPrefix: '將您的課程、詞彙與練習報告匯出或還原為',
       backupDescSuffix: '格式 JSON 備份檔（與 EchoLearning 網頁版 100% 相容）。',
     },
@@ -1342,6 +1611,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       hideKeyAria: '隱藏 API 金鑰',
       showKeyAria: '顯示 API 金鑰',
       modelYoutube: '逐字稿與發音指導',
+      modelSubtitleLite: '平衡字幕與 Q&A',
       modelLiveAsr: '即時串流語音辨識',
       modelTranscribe: '離線精準音訊轉錄',
       modelDictionary: '即時詞典查詢',
@@ -1362,6 +1632,59 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
         '請點擊 Chrome 網址列左側的網站設定圖示，將「麥克風」設為「允許」後再試一次。',
       privacyFooter:
         '僅在您按下錄音時擷取音訊；除非使用您自己的 Gemini API 金鑰進行轉錄或指導，否則資料不會離開本機裝置。',
+    },
+    qa: {
+      tabShadowing: '跟讀報告',
+      tabQa: '問答報告',
+      title: '互動問答',
+      launcherDesc:
+        '透過涵蓋整部影片主題的提問，使用語音或文字回答來檢驗理解程度。',
+      questionCountLabel: '題目數量',
+      questionsPill: (count) => `${count} 題`,
+      quotaNote: '最多使用 2 次 Gemini 文字呼叫（離線 Nano 模式為 0 次）。',
+      startBtn: '開始互動問答',
+      generatingMsg: '正在依據整部影片主題建立問題…',
+      evaluatingMsg: '正在一次評估所有回答…',
+      replayQuestion: '重播問題',
+      peekTranscript: '查看逐字稿提示',
+      listenContent: '聆聽原音內容',
+      stopListening: '停止播放',
+      scopeSummary: (start, end, segCount, qCount) =>
+        `範圍：${start} – ${end}（${segCount} 句） · ${qCount} 題`,
+      openMicSetup: '開啟麥克風設定',
+      permissionDeniedHint:
+        '麥克風權限遭封鎖。請開啟麥克風設定允許存取，或改用文字作答。',
+      voiceMode: '語音',
+      typeAnswer: '文字作答',
+      recordAnswer: '錄製回答',
+      stopAnswer: '停止錄音',
+      transcribing: '辨識中…',
+      liveListeningLabel: '即時語音辨識中…',
+      reviewVoiceHint: '送出前可先檢視或修改辨識出的回答內容。',
+      voiceTextareaAria: '語音辨識回答內容',
+      voicePlaceholder: '按下錄音，用自己的話回答問題。',
+      textPlaceholder: '在此輸入您的回答…',
+      nextBtn: '下一題',
+      finishBtn: '完成並評分',
+      retakeBtn: '重新測驗',
+      reportTitle: 'Q&A 理解度報告',
+      cloudBadge: '雲端輕量',
+      localNanoBadge: '本機 Nano',
+      textOnlyNormalizedNote:
+        '純文字作答：「自信與流暢度」標記為 N/A，其餘權重已自動重新正規化為 100%。',
+      pillarComprehension: '理解與記憶',
+      pillarAccuracy: '準確與完整',
+      pillarExpression: '表達與文法',
+      pillarFluency: '自信與流暢',
+      statusStrong: '優異',
+      statusPartial: '部分掌握',
+      statusMissed: '待加強',
+      yourAnswerLabel: '您的回答',
+      noAnswerRecorded: '（未作答）',
+      modelAnswerLabel: '參考解答',
+      micDeniedHint: '無法使用麥克風，已自動切換為文字作答模式。',
+      generateError: '無法產生問答題目。',
+      evaluateError: '無法評估問答內容。',
     },
   },
 
@@ -1450,7 +1773,29 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
         `由于 ${model} 暂时不可用，此教材已改用脚本提取的 YouTube 字幕生成。`,
       fallbackNoCaptionsError: (model) =>
         `${model} 暂时不可用，且该视频未找到可用的 YouTube 字幕。请稍后重试。`,
+      noCaptionsExtractedError:
+        '无法从该视频提取 YouTube 字幕。请尝试“高准确度”模式，或先在 YouTube 标签页打开该视频。',
+      balancedUnavailableFallback: (model) =>
+        `${model} 在重试 4 次后仍暂时繁忙，已自动切换为 YouTube 字幕（本地离线）。`,
       youtubeSubtitlesBadge: 'YouTube 字幕',
+      subtitleTierLabel: '字幕质量模式',
+      tierLocal: '本地离线',
+      tierBalanced: '平衡',
+      tierHigh: '高准确度',
+      tierLocalHint: '0 次 Gemini 调用 · YouTube 字幕与离线假名',
+      tierBalancedHint: '默认 · 使用 gemini-3.5-flash-lite 段落校对',
+      tierHighHint: '使用 gemini-4-hydrogen 进行完整视频多模态解析（中等思考）',
+      noCaptionsHint:
+        '未检测到该视频的 YouTube 字幕，建议切换为“高准确度”模式生成字幕。',
+      downgradeHighToBalanced:
+        '“高准确度”额度已达上限，已自动切换为“平衡”模式。',
+      downgradeBalancedToLocal: '离线模式 · 额度已达上限',
+      balancedChunkProgress: (done, total, model) =>
+        `正在使用 ${model} 校对第 ${done}/${total} 段字幕…`,
+      localProcessingProgress: '正在本地处理字幕（0 次 Gemini 调用）…',
+      enableOfflineTranslator: '启用离线翻译',
+      offlineTranslatorDownloading: (pct) => `正在下载翻译包（${pct}%）…`,
+      offlineTranslatorReady: '离线翻译已启用。',
     },
     activeBanner: {
       detectedTitle: '检测到当前打开的 YouTube 标签页',
@@ -1466,6 +1811,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       drawerOpenAria: '展开 AI 跟读练习抽屉',
       drawerCloseAria: '收起 AI 跟读练习抽屉',
       foldDrawer: '收起',
+      interactiveQaBtn: '互动问答',
     },
     player: {
       prevSegment: '上一段',
@@ -1496,6 +1842,9 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
     reader: {
       title: (count) => `字幕阅读器 (${count})`,
       furiganaBtn: '日文假名',
+      translationBtn: '翻译',
+      translatingNotice: '翻译中…',
+      translationUnavailableHint: '当前暂无可用的离线翻译包。',
       autoSyncBtn: '自动滚动同步',
       resetToActive: '仅保留当前段落',
       resetToActiveTitle: '将练习范围重置为当前播放的单句',
@@ -1579,23 +1928,24 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       difficultyRegular: '普通',
       difficultyHard: '困难',
       difficultyRegularTag: '云端实时 AI · 温和',
-      difficultyHardTag: '本地 Whisper · 诚实',
+      difficultyHardTag: 'SenseVoice INT8 · 诚实',
       difficultyRegularDesc:
         '使用 Gemini Live 实时显示字幕并包容轻微口误（支持严格逐字校正），培养说话流畅度。',
       difficultyHardDesc:
-        '在 Chrome 内通过 WebGPU/WASM 本地运行 Whisper-base，零云端润色并诚实标记不确定的字词。',
-      modelDownloadTitleHard: '首次下载本地 Whisper 模型（约 77 MB）',
+        '在 Chrome 内通过 WebGPU/WASM 本地运行 SenseVoice-Small (INT8)，采用 woitn 逐字解码并返回 CTC 置信度。',
+      modelDownloadTitleHard: '首次下载 SenseVoice-Small 模型（约 230 MB）',
       modelDownloadDescHard: '在浏览器本地 100% 私密运行，缓存后即可离线使用。',
       downloadAndActivate: '下载并启用',
       downloadingModelProgress: (pct) => `正在下载本地 AI 模型… ${pct}%`,
       readyOfflineBadge: '可离线使用',
       hfPermissionDenied: '未授予从 Hugging Face 下载模型权重的权限。',
       modelLoadFailed: '本地 AI 模型下载或初始化失败。',
-      localWhisperBadge: '本地 Whisper（离线）',
-      localWhisperPlaceholder: '正在 Chrome 内每 2 秒本地转录中…',
-      finalizingLocalWhisper: '正在运行完整录音的本地 Whisper 精细识别与置信度计算…',
+      localWhisperBadge: 'SenseVoice-Small（离线）',
+      localWhisperPlaceholder: '正在 Chrome 内约每 1.8 秒本地转录中…',
+      finalizingLocalWhisper: '正在运行 SenseVoice CTC 识别与置信度计算…',
+      warmingUpSenseVoice: '正在预热 SenseVoice…',
       reportDifficultyRegular: '普通 · Gemini Live',
-      reportDifficultyHard: '困难 · 本地 Whisper',
+      reportDifficultyHard: '困难 · SenseVoice INT8',
     },
     vocabulary: {
       filterAria: '按语言筛选词汇',
@@ -1620,6 +1970,8 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       pronunciation: '发音',
       fluency: '流畅',
       prosody: '语调',
+      qaBadge: 'Q&A',
+      qaOnlyMode: '互动问答',
     },
     settings: {
       strictLiteralTitle: '严格逐字识别模式（不自动纠错）',
@@ -1671,7 +2023,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       clearLocalModelsBtn: '清除本地 AI 模型',
       clearingLocalModels: '正在清除本地 AI 模型…',
       clearedNotice: '已清除 TTS 语音与词典缓存（课程、词汇与练习记录均完整保留）。',
-      clearedLocalModelsNotice: '已清除缓存的本地 Whisper 与音素 ONNX 模型。',
+      clearedLocalModelsNotice: '已清除缓存的本地 SenseVoice 与旧版 ONNX 模型。',
       backupDescPrefix: '将您的课程、词汇与练习报告导出或恢复为',
       backupDescSuffix: '格式 JSON 备份文件（与 EchoLearning 网页版 100% 兼容）。',
     },
@@ -1681,6 +2033,7 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
       hideKeyAria: '隐藏 API 密钥',
       showKeyAria: '显示 API 密钥',
       modelYoutube: '字幕与发音指导',
+      modelSubtitleLite: '平衡字幕与 Q&A',
       modelLiveAsr: '实时流式语音识别',
       modelTranscribe: '高精度音频转录',
       modelDictionary: '词典查询',
@@ -1701,6 +2054,59 @@ export const TRANSLATIONS: Record<UiLocale, AppTranslations> = {
         '请点击 Chrome 地址栏左侧的网站设置图标，将“麦克风”设为“允许”后再试一次。',
       privacyFooter:
         '仅在您按下录音时采集音频；除非使用您自己的 Gemini API 密钥进行转录或指导，否则数据不会离开本地设备。',
+    },
+    qa: {
+      tabShadowing: '跟读报告',
+      tabQa: '问答报告',
+      title: '互动问答',
+      launcherDesc:
+        '通过涵盖整部视频主题的提问，使用语音或文字回答来检验理解程度。',
+      questionCountLabel: '题目数量',
+      questionsPill: (count) => `${count} 题`,
+      quotaNote: '最多使用 2 次 Gemini 文本调用（离线 Nano 模式为 0 次）。',
+      startBtn: '开始互动问答',
+      generatingMsg: '正在根据整部视频主题生成问题…',
+      evaluatingMsg: '正在统一评估所有回答…',
+      replayQuestion: '重播问题',
+      peekTranscript: '查看字幕提示',
+      listenContent: '聆听原音内容',
+      stopListening: '停止播放',
+      scopeSummary: (start, end, segCount, qCount) =>
+        `范围：${start} – ${end}（${segCount} 句） · ${qCount} 题`,
+      openMicSetup: '打开麦克风设置',
+      permissionDeniedHint:
+        '麦克风权限已被阻止。请打开麦克风设置允许访问，或切换为文字作答。',
+      voiceMode: '语音',
+      typeAnswer: '文字作答',
+      recordAnswer: '录制回答',
+      stopAnswer: '停止录音',
+      transcribing: '识别中…',
+      liveListeningLabel: '实时语音识别中…',
+      reviewVoiceHint: '提交前可先查看或修改识别出的回答内容。',
+      voiceTextareaAria: '语音识别回答内容',
+      voicePlaceholder: '按下录音，用自己的话回答问题。',
+      textPlaceholder: '在此输入您的回答…',
+      nextBtn: '下一题',
+      finishBtn: '完成并评分',
+      retakeBtn: '重新测验',
+      reportTitle: 'Q&A 理解度报告',
+      cloudBadge: '云端轻量',
+      localNanoBadge: '本地 Nano',
+      textOnlyNormalizedNote:
+        '纯文字作答：“自信与流畅度”标记为 N/A，其余权重已自动重新归一化为 100%。',
+      pillarComprehension: '理解与回忆',
+      pillarAccuracy: '准确与完整',
+      pillarExpression: '表达与语法',
+      pillarFluency: '自信与流畅',
+      statusStrong: '优秀',
+      statusPartial: '部分掌握',
+      statusMissed: '待加强',
+      yourAnswerLabel: '您的回答',
+      noAnswerRecorded: '（未作答）',
+      modelAnswerLabel: '参考答案',
+      micDeniedHint: '无法使用麦克风，已自动切换为文字作答模式。',
+      generateError: '无法生成问答题目。',
+      evaluateError: '无法评估问答内容。',
     },
   },
 };

@@ -6,7 +6,11 @@ import { cleanAsrRepetitions } from './acousticsBrowser';
 import { getGeminiApiKey } from './extensionDb';
 import { getBrowserLiveClient, uint8ToBase64 } from './geminiClient';
 
-export const MAX_SESSION_ROLLOVERS = 8;
+export const MAX_SESSION_ROLLOVERS = 40;
+
+export function getRolloverBackoffMs(rolloverCount: number): number {
+  return Math.min(2000, 400 * 2 ** Math.min(Math.max(0, rolloverCount), 3));
+}
 
 function buildLiveConfig(
   liveModel: string,
@@ -192,11 +196,12 @@ export function connectBrowserLiveAsr(
               return;
             }
             if (rolloverCount < MAX_SESSION_ROLLOVERS) {
+              const delayMs = getRolloverBackoffMs(rolloverCount);
               rolloverCount += 1;
               reconnectTimer = setTimeout(() => {
                 reconnectTimer = null;
                 void connectUpstream();
-              }, 400);
+              }, delayMs);
               return;
             }
             callbacks.onStatus?.('disconnected');

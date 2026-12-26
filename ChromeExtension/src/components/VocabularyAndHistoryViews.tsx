@@ -284,7 +284,7 @@ interface SessionHistoryViewProps {
   reports: ShadowingAssessmentReport[];
   localeIndex?: number;
   onDeleteReport: (id: string) => void;
-  onSelectReportForReview: (report: ShadowingAssessmentReport) => void;
+  onSelectReportForReview: (report: ShadowingAssessmentReport, openTab?: 'shadowing' | 'qa') => void;
 }
 
 const historyLabels = {
@@ -420,8 +420,21 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
                       {rep.language === 'ja' ? t.common.jaBadge : t.common.enBadge}
                     </span>
                     <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#282933] text-[#e1e1ef] border border-[#3b494c]">
-                      {rep.mode === 'listen_repeat' ? t.history.modeListenRepeat : t.history.modeSimultaneous}
+                      {rep.sessionKind === 'qa_only'
+                        ? t.history.qaOnlyMode
+                        : rep.mode === 'listen_repeat'
+                        ? t.history.modeListenRepeat
+                        : t.history.modeSimultaneous}
                     </span>
+                    {(rep.qaReport || rep.sessionKind === 'qa_only') && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectReportForReview(rep, 'qa')}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00e5ff]/15 text-[#c3f5ff] border border-[#00e5ff]/45 hover:bg-[#00e5ff]/25 cursor-pointer"
+                      >
+                        {t.history.qaBadge}
+                      </button>
+                    )}
                   </div>
                   <h3 className="text-base font-bold font-display text-[#e1e1ef] break-words [overflow-wrap:anywhere]">
                     {rep.videoTitle}
@@ -478,7 +491,12 @@ export const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onSelectReportForReview(rep)}
+                  onClick={() =>
+                    onSelectReportForReview(
+                      rep,
+                      rep.sessionKind === 'qa_only' ? 'qa' : 'shadowing'
+                    )
+                  }
                   className="echo-primary text-xs cursor-pointer whitespace-nowrap shrink-0"
                 >
                   {historyLabels.openAndRetry[localeIndex]}

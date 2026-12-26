@@ -1,6 +1,6 @@
 # EchoLearning — Chrome Web Store (CWS) Listing & Submission Pack
 
-Use this pack when submitting `release/echolearning-extension-v1.0.0.zip` in the Chrome Web Store Developer Dashboard.
+Use this pack when submitting `release/echolearning-extension-v2.0.0.zip` in the Chrome Web Store Developer Dashboard.
 
 **Jump to:** [English](#english) · [日本語](#日本語) · [繁體中文](#繁體中文) · [简体中文](#简体中文)
 
@@ -22,7 +22,7 @@ Use this pack when submitting `release/echolearning-extension-v1.0.0.zip` in the
   `Turn YouTube into speaking practice. Shadow English & Japanese with transcripts, Furigana and pronunciation feedback.`
 - **Category:** `Education`
 - **Language:** `English` (the app is available in English, 日本語, 繁體中文 and 简体中文)
-- **Visibility for Initial Beta:** `Unlisted` (CWS Partial Rollout requires at least 10,000 7-day active users, so use Unlisted for the private beta, then switch to `Public` for the v1.0.0 launch).
+- **Visibility for Initial Beta:** `Unlisted` (CWS Partial Rollout requires at least 10,000 7-day active users, so use Unlisted for the private beta, then switch to `Public` for the v2.0.0 launch).
 
 ### Full Description
 
@@ -37,15 +37,16 @@ Use this pack when submitting `release/echolearning-extension-v1.0.0.zip` in the
 >
 > **How a practice session works**
 > 1. **Open a video.** Go to any YouTube video (regular videos and Shorts both work) and open EchoLearning.
-> 2. **Get your transcript.** EchoLearning creates a timestamped transcript with translations, plus Furigana (reading aids) for Japanese kanji.
+> 2. **Get your transcript.** Choose between **Local** (0 Gemini calls with YouTube captions and bundled offline Japanese Furigana), **Balanced** (default paragraph-window cleanup via `gemini-3.5-flash-lite`), or **High Accuracy** (full-video multimodal scan via `gemini-4-hydrogen`), with independent **Furigana** and **Translation** toggles.
 > 3. **Listen closely.** Click any line to jump to it, loop a tricky sentence, or slow the video down (0.75x, 0.85x, 1.0x, or 1.25x). It works even on videos that block embedding, and it pauses automatically around ads.
 > 4. **Look up words as you go.** Click any English or Japanese word to see its meaning in context, how to pronounce it (IPA or pitch accent), example sentences, and audio.
 > 5. **Speak.** Use **Listen & Repeat** to say a line after the speaker, or **Simultaneous Shadowing** to speak along with them. You'll get feedback on four things: *Content Accuracy* (did you say the right words?), *Pronunciation*, *Fluency* (is your pace smooth?), and *Prosody* (your rhythm and intonation, shown as a pitch-contour graph).
 > 6. **Review and remember.** Save words to your Vocabulary Vault, export them to Anki, and look back at your Practice History to see how far you've come.
 >
-> **Two ways to practice speaking**
-> - **Regular Mode** uses Google's Gemini for real-time speech recognition, with an optional strict pass that checks exactly what you said.
-> - **Hard Mode** runs speech recognition entirely inside your browser using a local Whisper model (one-time download, no audio leaves your computer for recognition). It's a good fit for privacy-minded learners, or for practicing when you want a stricter check.
+> **Two ways to practice speaking + Interactive Q&A**
+> - **Regular Mode** uses Google's Gemini for real-time speech recognition (supporting 30–40 minute continuous sessions), with an optional strict pass that checks exactly what you said.
+> - **Hard Mode** runs speech recognition entirely inside your browser using a local **SenseVoice-Small (INT8)** model (one-time ~230 MB download, literal `woitn` decoding, raw CTC word confidence, no audio leaves your computer for recognition).
+> - **Interactive Q&A** launches from either the Evaluation Report or Studio header with dynamic clip-scoped comprehension questions (1–10 max, scaled to your selected/shadowed sentences), real-time live answer transcription in an editable field (or text typing), segment-bounded auto-pausing audio playback, and a 4-pillar rubric.
 >
 > **What you can build with regular practice**
 > - **Listening:** train your ear to catch natural speed, linking, and casual speech.
@@ -81,9 +82,9 @@ Use this pack when submitting `release/echolearning-extension-v1.0.0.zip` in the
 - **`sidePanel`:** Displays EchoLearning's synchronized transcript reader, contextual dictionary bottom sheet, and shadowing studio beside the learner's active YouTube tab.
 - **`storage`:** Stores user preferences (UI language, model overrides) and isolates the learner's BYOK Google Gemini API key strictly inside `TRUSTED_CONTEXTS` (`chrome.storage.local.setAccessLevel`).
 - **`unlimitedStorage`:** Prevents Chrome from evicting saved IndexedDB voice recordings (`audio_recordings`), cached pronunciation TTS WAV blobs, transcripts, and study history.
-- **Host Permission `https://www.youtube.com/*`:** Injects the lightweight HTML5 `<video>` playback bridge (`content/youtubeBridge.js`) to sync timestamps, loop sentences, and detect pre-roll ads; reads the active YouTube tab URL/title (avoiding the broad `"tabs"` permission); and fetches public YouTube oEmbed titles and authors.
+- **Host Permission `https://www.youtube.com/*`:** Injects the lightweight HTML5 `<video>` playback bridge (`content/youtubeBridge.js`) to sync timestamps, loop sentences, and detect pre-roll ads, plus the page-origin caption helper (`content/youtubeMainBridge.js`, `world: "MAIN"`, zero new permissions) to extract YouTube subtitles reliably without `chrome-extension://` CORS blocks; reads the active YouTube tab URL/title (avoiding the broad `"tabs"` permission); and fetches public YouTube oEmbed titles and authors.
 - **Host Permission `https://generativelanguage.googleapis.com/*`:** Sends user-initiated requests directly from Chrome to Google's Gemini API using the learner's own BYOK API key (bypassing extension CORS limits, with no intermediary EchoLearning server).
-- **Optional Host Permissions `https://huggingface.co/*`, `https://*.hf.co/*`:** Requested only if the learner clicks **Download & Activate** for Hard Mode (Local Whisper). Allows a one-time download and local caching of `onnx-community/whisper-base` (`q8`) weights in Chrome Cache Storage.
+- **Optional Host Permissions `https://huggingface.co/*`, `https://*.hf.co/*`:** Requested only if the learner clicks **Download & Activate** for Hard Mode (Local SenseVoice-Small INT8). Allows a one-time download and local caching of `DennisHuang648/SenseVoiceSmall-onnx` (`model_quant.onnx`, `am.mvn`, `tokens.json`) weights in Chrome Cache Storage.
 
 *(Note: `"tabs"`, `"activeTab"`, `"cookies"`, `"webRequest"`, and `"<all_urls>"` are intentionally NOT requested.)*
 
@@ -96,7 +97,7 @@ Paste into the **Reviewer Notes** field:
 > You can test the full UI, interactive Japanese Furigana and English transcripts, the contextual dictionary popover, microphone recording, and local 4-pillar acoustic scoring **without a Gemini API key**:
 > 1. Click the EchoLearning toolbar icon to open the Side Panel.
 > 2. On the welcome card, click **"Try Demo Lesson (No Key Needed)"** (or **"English Demo"**).
-> 3. Click any word in the transcript to open the offline dictionary popover, or click **Listen & Repeat** / **Record Yourself** under **AI Shadowing Practice** (Regular Mode or Hard Mode Local Whisper) to verify local Web Worker acoustic scoring and pitch-contour visualization.
+> 3. Click any word in the transcript to open the offline dictionary popover, or click **Listen & Repeat** / **Record Yourself** under **AI Shadowing Practice** (Regular Mode or Hard Mode Local SenseVoice-Small INT8) to verify local Web Worker acoustic scoring and pitch-contour visualization.
 > 4. To test live YouTube transcript generation or live Gemini speech recognition, enter a Google AI Studio key in Settings → Verify & Save, then open any `youtube.com/watch?v=...` tab.
 
 ---
@@ -106,7 +107,7 @@ Paste into the **Reviewer Notes** field:
 - **Public Privacy Policy URL:** Host `store-assets/privacy-policy.html` (or `doc/PRIVACY_POLICY.md` via GitHub Pages or your own site) and paste the live HTTPS URL.
 - **Data Usage Disclosures:**
   - Check **Website content** (user-selected YouTube video URLs/titles when the learner clicks Generate).
-  - Check **Audio / Voice** (microphone recordings sent directly to Google Gemini in Regular Mode, or for optional Gemini coaching when recording with a BYOK key; Hard Mode Local Whisper transcribes audio 100% locally in the browser).
+  - Check **Audio / Voice** (microphone recordings sent directly to Google Gemini in Regular Mode, or for optional Gemini coaching when recording with a BYOK key; Hard Mode Local SenseVoice-Small INT8 transcribes audio 100% locally in the browser).
   - Leave Personal / Financial / Health / Location / Browsing History unchecked.
 - **Limited Use Certifications:** Check all three:
   1. I do not sell or transfer user data to third parties (outside approved use cases).
@@ -117,14 +118,14 @@ Paste into the **Reviewer Notes** field:
 
 ## 6. EU Digital Services Act (DSA) Trader Status
 
-- **v1.0.0 (free, BYOK, no payments):** Select **Non-Trader** in the CWS Developer Dashboard.
+- **v2.0.0 (free, BYOK, no payments):** Select **Non-Trader** in the CWS Developer Dashboard.
 - *(Future v2.0 paid Pro release: update to **Trader** with verified contact details before enabling external merchant-of-record checkout.)*
 
 ---
 
 ## 7. Pre-Submission Asset Verification Checklist
 
-- [x] `release/echolearning-extension-v1.0.0.zip` built via `npm run package:extension` (hygiene scan passed)
+- [x] `release/echolearning-extension-v2.0.0.zip` built via `npm run package:extension` (hygiene scan passed)
 - [x] `dist-extension/icons/icon-128.png`: `128x128` PNG centered in a `96x96` safe area
 - [x] `store-assets/small-promo-440x280.png`: `440x280` RGB PNG (zero alpha)
 - [x] `store-assets/marquee-promo-1400x560.png`: `1400x560` RGB PNG (zero alpha)
@@ -153,7 +154,7 @@ Paste into the **Reviewer Notes** field:
   `YouTube動画が英語・日本語のスピーキング練習に。字幕、ふりがな、発音フィードバックで、聞くだけの学習から話せる学習へ。`
 - **カテゴリ:** `教育`
 - **言語:** `日本語`(アプリは English、日本語、繁體中文、简体中文に対応)
-- **初期ベータの公開設定:** `限定公開`(CWSの段階的公開には、直近7日間のアクティブユーザーが1万人以上必要です。非公開ベータでは限定公開を使い、v1.0.0の正式リリース時に `公開` へ切り替えます)
+- **初期ベータの公開設定:** `限定公開`(CWSの段階的公開には、直近7日間のアクティブユーザーが1万人以上必要です。非公開ベータでは限定公開を使い、v2.0.0の正式リリース時に `公開` へ切り替えます)
 
 ### 詳細説明
 
@@ -176,7 +177,8 @@ Paste into the **Reviewer Notes** field:
 >
 > **2つの練習モード**
 > - **通常モード:** GoogleのGeminiによるリアルタイム音声認識を使います。発言内容をより厳密に確認する、オプションのチェックも選べます。
-> - **ハードモード:** ブラウザ内で動くローカルのWhisperモデルで音声認識を行います(初回のみダウンロードが必要で、認識のための音声がパソコンの外に出ることはありません)。プライバシーを重視したい方や、より厳しめにチェックしたいときにおすすめです。
+> - **ハードモード:** ブラウザ内で動くローカルの **SenseVoice-Small (INT8)** モデルで音声認識を行います(初回のみ約230MBダウンロードが必要で、認識のための音声がパソコンの外に出ることはありません)。woitn 原文デコード・CTC 語句信頼度・30〜40分の連続セッションに対応します。
+> - **3段階字幕と対話型 Q&A:** ローカル(Gemini 0回・内蔵振り仮名)・バランス・高精度の3段階と、翻訳トグル付き2言語リーダー、選択範囲に応じた自動出題数の対話型 Q&A(1〜10問、リアルタイム音声文字起こし・編集可能な回答欄、区間自動停止再生)に対応。
 >
 > **続けるほど身につく力**
 > - **リスニング力:** 自然なスピード、音のつながり、くだけた話し方に耳が慣れます。
@@ -212,9 +214,9 @@ Paste into the **Reviewer Notes** field:
 - **`sidePanel`:** 学習者が開いているYouTubeタブの横に、同期字幕リーダー、文脈辞書のボトムシート、シャドーイング画面を表示します。
 - **`storage`:** ユーザー設定(表示言語、モデルの上書き設定)を保存し、学習者自身のGemini APIキーを `TRUSTED_CONTEXTS`(`chrome.storage.local.setAccessLevel`)内に限定して保管します。
 - **`unlimitedStorage`:** IndexedDBに保存した録音(`audio_recordings`)、キャッシュした発音TTSのWAVデータ、字幕、学習履歴がChromeによって削除されないようにします。
-- **ホスト権限 `https://www.youtube.com/*`:** 軽量なHTML5 `<video>` 再生ブリッジ(`content/youtubeBridge.js`)を挿入し、再生位置の同期、文のループ、動画前広告の検出を行います。また、広範な `"tabs"` 権限を避けつつ、現在のYouTubeタブのURLとタイトルを読み取り、公開されているYouTube oEmbedのタイトルと投稿者名を取得します。
+- **ホスト権限 `https://www.youtube.com/*`:** 軽量なHTML5 `<video>` 再生ブリッジ(`content/youtubeBridge.js`)を挿入して再生位置の同期、文のループ、動画前広告の検出を行い、さらにページオリジンで動作する字幕取得ヘルパー(`content/youtubeMainBridge.js`、`world: "MAIN"`、追加権限なし)で YouTube 字幕を安定取得します。また、広範な `"tabs"` 権限を避けつつ現在のYouTubeタブのURLとタイトルを読み取り、公開YouTube oEmbedのタイトルと投稿者名を取得します。
 - **ホスト権限 `https://generativelanguage.googleapis.com/*`:** 学習者自身のAPIキーを使い、ユーザーの操作をきっかけにChromeからGoogleのGemini APIへ直接リクエストを送ります(拡張機能のCORS制限を回避するためで、EchoLearningの中継サーバーはありません)。
-- **オプションのホスト権限 `https://huggingface.co/*`、`https://*.hf.co/*`:** 学習者がハードモード(ローカルWhisper)で **Download & Activate** をクリックしたときだけ要求します。`onnx-community/whisper-base`(`q8`)のモデルを1回ダウンロードし、ChromeのCache Storageに保存するために使用します。
+- **オプションのホスト権限 `https://huggingface.co/*`、`https://*.hf.co/*`:** 学習者がハードモード(ローカル SenseVoice-Small INT8)で **Download & Activate** をクリックしたときだけ要求します。`DennisHuang648/SenseVoiceSmall-onnx` (`model_quant.onnx`, `am.mvn`, `tokens.json`) を1回ダウンロードし、ChromeのCache Storageに保存するために使用します。
 
 *(注:`"tabs"`、`"activeTab"`、`"cookies"`、`"webRequest"`、`"<all_urls>"` は意図的に要求していません。)*
 
@@ -227,7 +229,7 @@ Paste into the **Reviewer Notes** field:
 > Gemini APIキーがなくても、UI全体、インタラクティブな日本語ふりがな付き字幕と英語字幕、文脈辞書のポップオーバー、マイク録音、ローカルの4指標音響スコアをテストできます。
 > 1. ツールバーのEchoLearningアイコンをクリックして、サイドパネルを開きます。
 > 2. ウェルカムカードで **「Try Demo Lesson (No Key Needed)」**(または **「English Demo」**)をクリックします。
-> 3. 字幕内の任意の単語をクリックするとオフライン辞書が開きます。また、**AI Shadowing Practice** の **Listen & Repeat** / **Record Yourself**(通常モードまたはハードモードのローカルWhisper)をクリックすると、ローカルWeb Workerによる音響スコアとピッチ曲線の表示を確認できます。
+> 3. 字幕内の任意の単語をクリックするとオフライン辞書が開きます。また、**AI Shadowing Practice** の **Listen & Repeat** / **Record Yourself**(通常モードまたはハードモードのローカル SenseVoice-Small)をクリックすると、ローカルWeb Workerによる音響スコアとピッチ曲線の表示を確認できます。
 > 4. YouTube字幕のライブ生成やGeminiのライブ音声認識をテストする場合は、設定でGoogle AI Studioのキーを入力して Verify & Save を押し、`youtube.com/watch?v=...` のタブを開いてください。
 
 ---
@@ -237,7 +239,7 @@ Paste into the **Reviewer Notes** field:
 - **公開プライバシーポリシーのURL:** `store-assets/privacy-policy.html`(または `doc/PRIVACY_POLICY.md` をGitHub Pagesや自社サイトで公開)をホストし、公開中のHTTPS URLを貼り付けます。
 - **データ使用の開示:**
   - **ウェブサイトのコンテンツ** にチェック(学習者が「生成」をクリックしたときの、YouTube動画のURLとタイトル)。
-  - **音声** にチェック(通常モードでの録音、またはBYOKキー使用時のオプションのGeminiコーチングで、マイク音声をGoogle Geminiへ直接送信。ハードモードのローカルWhisperは、音声をブラウザ内だけで100%文字起こしします)。
+  - **音声** にチェック(通常モードでの録音、またはBYOKキー使用時のオプションのGeminiコーチングで、マイク音声をGoogle Geminiへ直接送信。ハードモードのローカル SenseVoice-Small は、音声をブラウザ内だけで100%文字起こしします)。
   - 個人情報 / 金融情報 / 健康情報 / 位置情報 / 閲覧履歴 はチェックしません。
 - **限定的な使用に関する証明:** 3つすべてにチェックします。
   1. 承認された用途を除き、ユーザーデータを第三者に販売・譲渡しません。
@@ -248,14 +250,14 @@ Paste into the **Reviewer Notes** field:
 
 ## 6. EUデジタルサービス法(DSA)のトレーダー区分
 
-- **v1.0.0(無料・BYOK・課金なし):** CWSデベロッパーダッシュボードで **非トレーダー** を選択します。
+- **v2.0.0(無料・BYOK・課金なし):** CWSデベロッパーダッシュボードで **非トレーダー** を選択します。
 - *(将来のv2.0有料Pro版:外部の販売代行業者(MoR)決済を有効にする前に、確認済みの連絡先を登録し、**トレーダー** に変更してください。)*
 
 ---
 
 ## 7. 申請前アセット確認チェックリスト
 
-- [x] `release/echolearning-extension-v1.0.0.zip` を `npm run package:extension` でビルド済み(ハイジーンスキャン合格)
+- [x] `release/echolearning-extension-v2.0.0.zip` を `npm run package:extension` でビルド済み(ハイジーンスキャン合格)
 - [x] `dist-extension/icons/icon-128.png`:`128x128` のPNG。`96x96` のセーフエリアの中央に配置
 - [x] `store-assets/small-promo-440x280.png`:`440x280` のRGB PNG(アルファなし)
 - [x] `store-assets/marquee-promo-1400x560.png`:`1400x560` のRGB PNG(アルファなし)
@@ -284,7 +286,7 @@ Paste into the **Reviewer Notes** field:
   `把 YouTube 變成開口練習的好幫手。搭配逐字稿、假名注音與發音回饋,輕鬆跟讀英文與日文,從「聽得懂」進步到「說得出口」。`
 - **類別:** `教育`
 - **語言:** `繁體中文`(應用程式支援 English、日本語、繁體中文、简体中文)
-- **初期 Beta 的瀏覽權限:** `不公開`(CWS 的分階段發布需要至少 10,000 名 7 天活躍使用者,因此私人 Beta 階段請使用「不公開」,v1.0.0 正式推出時再切換為「公開」)
+- **初期 Beta 的瀏覽權限:** `不公開`(CWS 的分階段發布需要至少 10,000 名 7 天活躍使用者,因此私人 Beta 階段請使用「不公開」,v2.0.0 正式推出時再切換為「公開」)
 
 ### 完整說明
 
@@ -307,7 +309,8 @@ Paste into the **Reviewer Notes** field:
 >
 > **兩種開口練習模式**
 > - **一般模式:** 使用 Google Gemini 進行即時語音辨識,也可以加開嚴格檢查,確認你到底說了哪些字。
-> - **困難模式:** 完全在瀏覽器內以本機 Whisper 模型辨識語音(只需下載一次,辨識時不會把你的錄音傳出電腦)。適合重視隱私,或想要更嚴格檢查的學習者。
+> - **困難模式:** 完全在瀏覽器內以本機 **SenseVoice-Small (INT8)** 模型辨識語音(只需下載一次約 230 MB,辨識時不會把你的錄音傳出電腦),採 `woitn` 逐字解碼並提供 CTC 信心度,支援 30–40 分鐘連續練習。
+> - **三段式字幕與互動問答:** 支援本機離線(0 次 Gemini 呼叫、內建離線假名)、平衡、高準確度三段字幕,以及雙語閱讀器開關與依選取範圍自動調整題數的互動問答(1–10 題、即時語音轉錄可編輯回答欄位、區段自動暫停播放)。
 >
 > **持續練習,你可以慢慢養成**
 > - **聽力:** 讓耳朵習慣自然語速、連音和口語說法。
@@ -343,9 +346,9 @@ Paste into the **Reviewer Notes** field:
 - **`sidePanel`:** 在學習者目前的 YouTube 分頁旁,顯示同步逐字稿閱讀器、依上下文查詢的字典底部面板,以及跟讀練習區。
 - **`storage`:** 儲存使用者偏好設定(介面語言、模型覆寫),並將學習者自己的 Gemini API 金鑰嚴格隔離在 `TRUSTED_CONTEXTS`(`chrome.storage.local.setAccessLevel`)中。
 - **`unlimitedStorage`:** 避免 Chrome 清除 IndexedDB 中的錄音(`audio_recordings`)、快取的發音 TTS WAV 資料、逐字稿與學習紀錄。
-- **主機權限 `https://www.youtube.com/*`:** 注入輕量的 HTML5 `<video>` 播放橋接程式(`content/youtubeBridge.js`),用來同步時間點、循環播放句子、偵測片頭廣告;在不使用廣泛 `"tabs"` 權限的前提下,讀取目前 YouTube 分頁的網址與標題;並取得公開的 YouTube oEmbed 標題與作者。
+- **主機權限 `https://www.youtube.com/*`:** 注入輕量的 HTML5 `<video>` 播放橋接程式(`content/youtubeBridge.js`)以同步時間點、循環播放句子與偵測片頭廣告,並透過頁面來源的字幕輔助腳本(`content/youtubeMainBridge.js`、`world: "MAIN"`、無新增權限)穩定擷取 YouTube 字幕;同時在不使用廣泛 `"tabs"` 權限的前提下讀取目前 YouTube 分頁的網址與標題,並取得公開 YouTube oEmbed 標題與作者。
 - **主機權限 `https://generativelanguage.googleapis.com/*`:** 由使用者操作觸發後,使用學習者自己的 API 金鑰,直接從 Chrome 向 Google Gemini API 送出請求(用於繞過擴充功能的 CORS 限制,沒有任何 EchoLearning 中介伺服器)。
-- **選用主機權限 `https://huggingface.co/*`、`https://*.hf.co/*`:** 僅在學習者於困難模式(本機 Whisper)點擊 **Download & Activate** 時才會請求,用於一次性下載 `onnx-community/whisper-base`(`q8`)模型,並快取在 Chrome Cache Storage 中。
+- **選用主機權限 `https://huggingface.co/*`、`https://*.hf.co/*`:** 僅在學習者於困難模式(本機 SenseVoice-Small INT8)點擊 **Download & Activate** 時才會請求,用於一次性下載 `DennisHuang648/SenseVoiceSmall-onnx` (`model_quant.onnx`, `am.mvn`, `tokens.json`) 模型,並快取在 Chrome Cache Storage 中。
 
 *(附註:刻意不要求 `"tabs"`、`"activeTab"`、`"cookies"`、`"webRequest"` 與 `"<all_urls>"`。)*
 
@@ -358,7 +361,7 @@ Paste into the **Reviewer Notes** field:
 > 不需要 Gemini API 金鑰,也能測試完整介面、互動式日文假名注音與英文逐字稿、依上下文的字典彈出視窗、麥克風錄音,以及本機四大面向聲學評分:
 > 1. 點擊工具列的 EchoLearning 圖示,開啟側邊面板。
 > 2. 在歡迎卡片上點擊 **「Try Demo Lesson (No Key Needed)」**(或 **「English Demo」**)。
-> 3. 點擊逐字稿中的任何單字,即可開啟離線字典彈出視窗;或在 **AI Shadowing Practice** 中點擊 **Listen & Repeat** / **Record Yourself**(一般模式或困難模式的本機 Whisper),驗證本機 Web Worker 聲學評分與音高曲線顯示。
+> 3. 點擊逐字稿中的任何單字,即可開啟離線字典彈出視窗;或在 **AI Shadowing Practice** 中點擊 **Listen & Repeat** / **Record Yourself**(一般模式或困難模式的本機 SenseVoice-Small),驗證本機 Web Worker 聲學評分與音高曲線顯示。
 > 4. 若要測試即時產生 YouTube 逐字稿或 Gemini 即時語音辨識,請在設定中輸入 Google AI Studio 金鑰並按 Verify & Save,然後開啟任一 `youtube.com/watch?v=...` 分頁。
 
 ---
@@ -368,7 +371,7 @@ Paste into the **Reviewer Notes** field:
 - **公開隱私權政策網址:** 請託管 `store-assets/privacy-policy.html`(或透過 GitHub Pages 或自家網站發布 `doc/PRIVACY_POLICY.md`),並貼上可正常開啟的 HTTPS 網址。
 - **資料使用揭露:**
   - 勾選**網站內容**(學習者點擊「產生」時所選的 YouTube 影片網址與標題)。
-  - 勾選**音訊 / 語音**(一般模式下,或使用 BYOK 金鑰錄音時選用的 Gemini 教練功能,麥克風錄音會直接傳送給 Google Gemini;困難模式的本機 Whisper 則 100% 在瀏覽器內完成語音轉文字)。
+  - 勾選**音訊 / 語音**(一般模式下,或使用 BYOK 金鑰錄音時選用的 Gemini 教練功能,麥克風錄音會直接傳送給 Google Gemini;困難模式的本機 SenseVoice-Small 則 100% 在瀏覽器內完成語音轉文字)。
   - 個人資訊 / 財務資訊 / 健康資訊 / 位置 / 瀏覽記錄 請保持不勾選。
 - **有限使用聲明:** 三項全部勾選:
   1. 除經核准的使用情境外,我不會出售或轉讓使用者資料給第三方。
@@ -379,14 +382,14 @@ Paste into the **Reviewer Notes** field:
 
 ## 6. 歐盟數位服務法(DSA)交易者身分
 
-- **v1.0.0(免費、BYOK、無付費):** 在 CWS 開發人員資訊主頁選擇**非交易者**。
+- **v2.0.0(免費、BYOK、無付費):** 在 CWS 開發人員資訊主頁選擇**非交易者**。
 - *(未來 v2.0 付費 Pro 版:啟用外部 Merchant of Record 結帳之前,請先填寫並驗證聯絡資料,改為**交易者**。)*
 
 ---
 
 ## 7. 送審前素材確認清單
 
-- [x] 已透過 `npm run package:extension` 建置 `release/echolearning-extension-v1.0.0.zip`(衛生掃描通過)
+- [x] 已透過 `npm run package:extension` 建置 `release/echolearning-extension-v2.0.0.zip`(衛生掃描通過)
 - [x] `dist-extension/icons/icon-128.png`:`128x128` PNG,內容置中於 `96x96` 安全區內
 - [x] `store-assets/small-promo-440x280.png`:`440x280` RGB PNG(無 alpha)
 - [x] `store-assets/marquee-promo-1400x560.png`:`1400x560` RGB PNG(無 alpha)
@@ -415,7 +418,7 @@ Paste into the **Reviewer Notes** field:
   `把 YouTube 变成开口练习的好帮手。搭配逐字稿、假名注音和发音反馈,轻松跟读英语与日语,从“听得懂”进步到“说得出”。`
 - **类别:** `教育`
 - **语言:** `简体中文`(应用支持 English、日本語、繁體中文、简体中文)
-- **初期 Beta 的可见性:** `不公开`(CWS 分阶段发布要求至少 10,000 名 7 天活跃用户,所以私下 Beta 阶段请使用“不公开”,v1.0.0 正式上线时再切换为“公开”)
+- **初期 Beta 的可见性:** `不公开`(CWS 分阶段发布要求至少 10,000 名 7 天活跃用户,所以私下 Beta 阶段请使用“不公开”,v2.0.0 正式上线时再切换为“公开”)
 
 ### 完整说明
 
@@ -438,7 +441,8 @@ Paste into the **Reviewer Notes** field:
 >
 > **两种开口练习模式**
 > - **常规模式:** 使用 Google Gemini 进行实时语音识别,也可以开启严格检查,确认你到底说了哪些词。
-> - **困难模式:** 完全在浏览器内用本地 Whisper 模型识别语音(只需下载一次,识别时你的录音不会离开电脑)。适合注重隐私,或想要更严格检查的学习者。
+> - **困难模式:** 完全在浏览器内用本地 **SenseVoice-Small (INT8)** 模型识别语音(只需下载一次约 230 MB,识别时你的录音不会离开电脑),采用 `woitn` 逐字解码并提供 CTC 置信度,支持 30–40 分钟连续练习。
+> - **三档字幕与互动问答:** 支持本地离线(0 次 Gemini 调用、内置离线假名)、平衡、高准确度三档字幕,以及双语阅读器开关与按选取范围动态题数的互动问答(1–10 题、实时语音转录可编辑回答框、区间自动暂停播放)。
 >
 > **坚持练习,你可以慢慢养成**
 > - **听力:** 让耳朵适应自然语速、连读和口语表达。
@@ -474,9 +478,9 @@ Paste into the **Reviewer Notes** field:
 - **`sidePanel`:** 在学习者当前的 YouTube 标签页旁,显示同步逐字稿阅读器、结合语境的词典底部面板,以及跟读练习区。
 - **`storage`:** 保存用户偏好设置(界面语言、模型覆盖),并将学习者自己的 Gemini API 密钥严格隔离在 `TRUSTED_CONTEXTS`(`chrome.storage.local.setAccessLevel`)中。
 - **`unlimitedStorage`:** 防止 Chrome 清除 IndexedDB 中的录音(`audio_recordings`)、缓存的发音 TTS WAV 数据、逐字稿和学习记录。
-- **主机权限 `https://www.youtube.com/*`:** 注入轻量的 HTML5 `<video>` 播放桥接脚本(`content/youtubeBridge.js`),用于同步时间点、循环播放句子、检测片头广告;在不使用宽泛的 `"tabs"` 权限的前提下,读取当前 YouTube 标签页的网址和标题;并获取公开的 YouTube oEmbed 标题和作者。
+- **主机权限 `https://www.youtube.com/*`:** 注入轻量的 HTML5 `<video>` 播放桥接脚本(`content/youtubeBridge.js`)以同步时间点、循环播放句子和检测片头广告,并通过页面源字幕辅助脚本(`content/youtubeMainBridge.js`、`world: "MAIN"`、无新增权限)稳定提取 YouTube 字幕;同时在不使用宽泛 `"tabs"` 权限的前提下读取当前 YouTube 标签页的网址和标题,并获取公开 YouTube oEmbed 标题和作者。
 - **主机权限 `https://generativelanguage.googleapis.com/*`:** 由用户操作触发后,使用学习者自己的 API 密钥,直接从 Chrome 向 Google Gemini API 发送请求(用于绕过扩展程序的 CORS 限制,没有任何 EchoLearning 中转服务器)。
-- **可选主机权限 `https://huggingface.co/*`、`https://*.hf.co/*`:** 仅在学习者于困难模式(本地 Whisper)点击 **Download & Activate** 时才会请求,用于一次性下载 `onnx-community/whisper-base`(`q8`)模型,并缓存在 Chrome Cache Storage 中。
+- **可选主机权限 `https://huggingface.co/*`、`https://*.hf.co/*`:** 仅在学习者于困难模式(本地 SenseVoice-Small INT8)点击 **Download & Activate** 时才会请求,用于一次性下载 `DennisHuang648/SenseVoiceSmall-onnx` (`model_quant.onnx`, `am.mvn`, `tokens.json`) 模型,并缓存在 Chrome Cache Storage 中。
 
 *(附注:有意不申请 `"tabs"`、`"activeTab"`、`"cookies"`、`"webRequest"` 和 `"<all_urls>"`。)*
 
@@ -489,7 +493,7 @@ Paste into the **Reviewer Notes** field:
 > 不需要 Gemini API 密钥,也能测试完整界面、互动式日语假名注音和英语逐字稿、结合语境的词典弹窗、麦克风录音,以及本地四大维度声学评分:
 > 1. 点击工具栏中的 EchoLearning 图标,打开侧边栏。
 > 2. 在欢迎卡片上点击 **“Try Demo Lesson (No Key Needed)”**(或 **“English Demo”**)。
-> 3. 点击逐字稿中的任意单词,即可打开离线词典弹窗;或在 **AI Shadowing Practice** 中点击 **Listen & Repeat** / **Record Yourself**(常规模式或困难模式的本地 Whisper),验证本地 Web Worker 声学评分和音高曲线显示。
+> 3. 点击逐字稿中的任意单词,即可打开离线词典弹窗;或在 **AI Shadowing Practice** 中点击 **Listen & Repeat** / **Record Yourself**(常规模式或困难模式的本地 SenseVoice-Small),验证本地 Web Worker 声学评分和音高曲线显示。
 > 4. 若要测试实时生成 YouTube 逐字稿或 Gemini 实时语音识别,请在设置中输入 Google AI Studio 密钥并点击 Verify & Save,然后打开任意 `youtube.com/watch?v=...` 标签页。
 
 ---
@@ -499,7 +503,7 @@ Paste into the **Reviewer Notes** field:
 - **公开隐私政策网址:** 请托管 `store-assets/privacy-policy.html`(或通过 GitHub Pages 或自己的网站发布 `doc/PRIVACY_POLICY.md`),并粘贴可正常访问的 HTTPS 网址。
 - **数据使用披露:**
   - 勾选**网站内容**(学习者点击“生成”时所选的 YouTube 视频网址和标题)。
-  - 勾选**音频 / 语音**(常规模式下,或使用 BYOK 密钥录音时可选的 Gemini 教练功能,麦克风录音会直接发送给 Google Gemini;困难模式的本地 Whisper 则 100% 在浏览器内完成语音转文字)。
+  - 勾选**音频 / 语音**(常规模式下,或使用 BYOK 密钥录音时可选的 Gemini 教练功能,麦克风录音会直接发送给 Google Gemini;困难模式的本地 SenseVoice-Small 则 100% 在浏览器内完成语音转文字)。
   - 个人信息 / 财务信息 / 健康信息 / 位置 / 浏览记录 请保持不勾选。
 - **有限使用声明:** 三项全部勾选:
   1. 除经批准的使用场景外,我不会出售或转让用户数据给第三方。
@@ -510,14 +514,14 @@ Paste into the **Reviewer Notes** field:
 
 ## 6. 欧盟《数字服务法》(DSA)交易者身份
 
-- **v1.0.0(免费、BYOK、无付费):** 在 CWS 开发者信息中心选择**非交易者**。
+- **v2.0.0(免费、BYOK、无付费):** 在 CWS 开发者信息中心选择**非交易者**。
 - *(未来 v2.0 付费 Pro 版:启用外部 Merchant of Record 结账之前,请先填写并验证联系信息,改为**交易者**。)*
 
 ---
 
 ## 7. 提交前素材核对清单
 
-- [x] 已通过 `npm run package:extension` 构建 `release/echolearning-extension-v1.0.0.zip`(卫生扫描通过)
+- [x] 已通过 `npm run package:extension` 构建 `release/echolearning-extension-v2.0.0.zip`(卫生扫描通过)
 - [x] `dist-extension/icons/icon-128.png`:`128x128` PNG,内容居中于 `96x96` 安全区内
 - [x] `store-assets/small-promo-440x280.png`:`440x280` RGB PNG(无 alpha)
 - [x] `store-assets/marquee-promo-1400x560.png`:`1400x560` RGB PNG(无 alpha)

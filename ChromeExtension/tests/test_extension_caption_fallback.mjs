@@ -16,6 +16,9 @@ import {
   selectBestCaptionTrack,
 } from '../src/services/captionFallback.ts';
 import {
+  extractCaptionsWithInnertubeFallback,
+} from '../src/services/captionParser.ts';
+import {
   TRANSLATIONS,
   UI_LOCALES,
   getTranslations,
@@ -316,4 +319,78 @@ test('4-language translations cover all new retry and subtitle fallback keys wit
       }
     }
   }
+});
+
+test('extractCaptionsWithInnertubeFallback uses credentials omit and falls back ANDROID -> IOS', async () => {
+  const calls = [];
+  const fakeFetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    const clientName = body?.context?.client?.clientName;
+    calls.push({ url: String(url), credentials: init.credentials, clientName });
+
+    if (String(url).includes('/youtubei/v1/player')) {
+      if (clientName === 'ANDROID') {
+        // Simulate ANDROID returning empty captionTracks so IOS fallback triggers
+        return new Response(
+          JSON.stringify({
+            videoDetails: { videoId: '5PRNGE_txQ4', title: 'Test JA' },
+            captions: { playerCaptionsTracklistRenderer: { captionTracks: [] } },
+          }),
+          { status: 200 }
+        );
+      }
+      if (clientName === 'IOS') {
+        return new Response(
+          JSON.stringify({
+            videoDetails: { videoId: '5PRNGE_txQ4', title: 'Test JA', author: 'Echo' },
+            captions: {
+              playerCaptionsTracklistRenderer: {
+                captionTracks: [
+                  {
+                    baseUrl: 'https://www.youtube.com/api/timedtext?v=5PRNGE_txQ4&lang=ja&kind=asr',
+                    languageCode: 'ja',
+                    kind: 'asr',
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+    }
+
+    // Timedtext json3 response
+    return new Response(
+      JSON.stringify({
+        events: [{ tStartMs: 0, dDurationMs: 2500, segs: [{ utf8: 'こんにちは世界' }] }],
+      }),
+      { status: 200 }
+    );
+  };
+
+  const extracted = await extractCaptionsWithInnertubeFallback({
+    videoId: '5PRNGE_txQ4',
+    preferredLanguage: 'ja',
+    initialPlayerResponse: null,
+    innertubeApiKey: 'TEST_KEY',
+    credentials: 'include', // must be overridden to 'omit' for ANDROID/IOS mobile clients
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(extracted.language, 'ja');
+  assert.equal(extracted.cues.length, 1);
+  assert.equal(extracted.cues[0].text, 'こんにちは世界');
+
+  const playerCalls = calls.filter((c) => c.url.includes('/youtubei/v1/player'));
+  assert.deepEqual(
+    playerCalls.map((c) => [c.clientName, c.credentials]),
+    [
+      ['ANDROID', 'omit'],
+      ['IOS', 'omit'],
+    ]
+  );
+  const timedtextCall = calls.find((c) => c.url.includes('/api/timedtext'));
+  assert.ok(timedtextCall);
+  assert.equal(timedtextCall.credentials, 'omit');
 });

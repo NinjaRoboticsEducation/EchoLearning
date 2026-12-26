@@ -44,8 +44,16 @@ import {
   float32ToPcm16Wav,
 } from '../utils/audio';
 import {
+  deletePcmChunksBySession,
+  getPcmChunksBySession,
+  putPcmChunk,
+} from '../services/extensionDb';
+import { LocalAsrLiveAccumulator } from '../services/localAsrAccumulator';
+import {
   checkCacheStatus,
   loadModel,
+  prewarmLocalAsrModel,
+  recycleLocalAsrWorker,
   requestHuggingFaceHostPermission,
   transcribeChunk,
   transcribeFinal,
@@ -485,6 +493,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   difficultyRef.current = difficulty;
 
   const [isHardModelCached, setIsHardModelCached] = useState<boolean>(false);
+  const [isWarmingLocalModel, setIsWarmingLocalModel] = useState<boolean>(false);
   const [isDownloadingModel, setIsDownloadingModel] = useState<boolean>(false);
   const [downloadProgress, setDownloadProgress] = useState<number>(0);
   const [modelDownloadError, setModelDownloadError] = useState<string | null>(null);
@@ -497,6 +506,23 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   useEffect(() => {
     void refreshModelCacheStatus();
   }, []);
+
+  // Pre-warm cached SenseVoice ONNX session when Hard Mode is active (never triggers download)
+  useEffect(() => {
+    if (difficulty !== 'hard' || !isHardModelCached) return;
+    let active = true;
+    setIsWarmingLocalModel(true);
+    void prewarmLocalAsrModel()
+      .catch((err) => {
+        console.warn('[EchoLearning SenseVoice] Pre-warm warning:', err);
+      })
+      .finally(() => {
+        if (active) setIsWarmingLocalModel(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [difficulty, isHardModelCached]);
 
   const handleSelectDifficulty = (next: ShadowingDifficulty) => {
     if (isBusy || isEvaluating) return;
@@ -590,6 +616,11 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   const pendingSnapshotRef = useRef<TakeSnapshot | null>(null);
 
   const pcmChunksRef = useRef<Float32Array[]>([]);
+  const pcmSessionIdRef = useRef<string>('');
+  const pcmFlushedSeqRef = useRef<number>(0);
+  const pcmPendingFlushSamplesRef = useRef<number>(0);
+  const pcmPreviewRingRef = useRef<Float32Array[]>([]);
+  const pcmTotalSamplesRef = useRef<number>(0);
   const liveSessionRef = useRef<LiveAsrSessionHandle | null>(null);
   const liveAsrTextRef = useRef<string>('');
   const liveAsrErrorRef = useRef<string | null>(null);
@@ -601,6 +632,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
   const webSpeechLiveRef = useRef<string>('');
   const localChunkIntervalRef = useRef<number | null>(null);
   const localChunkInFlightRef = useRef<boolean>(false);
+  const localAccumulatorRef = useRef<LocalAsrLiveAccumulator | null>(null);
   const lastChunkTotalSamplesRef = useRef<number>(0);
   const localWordConfidencesRef = useRef<TranscribeWordConfidence[] | undefined>(undefined);
 
@@ -821,8 +853,38 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     streamAbortControllersRef.current.clear();
   };
 
+  const flushPcmBufferToIdb = () => {
+    const sid = pcmSessionIdRef.current;
+    if (!sid || pcmChunksRef.current.length === 0) return;
+    const toFlush = pcmChunksRef.current;
+    pcmChunksRef.current = [];
+    pcmPendingFlushSamplesRef.current = 0;
+    const seq = pcmFlushedSeqRef.current;
+    pcmFlushedSeqRef.current += 1;
+    const merged = concatFloat32Arrays(toFlush);
+    if (merged.length === 0) return;
+    const copyBuf = merged.buffer.slice(merged.byteOffset, merged.byteOffset + merged.byteLength) as ArrayBuffer;
+    void putPcmChunk({
+      sessionId: sid,
+      seq,
+      sampleRate: 16000,
+      samples: copyBuf,
+    }).catch(() => {
+      // Keep graceful degradation if IndexedDB is unavailable
+    });
+  };
+
   const resetStreamingState = () => {
     abortPendingTranscriptions();
+    const prevSid = pcmSessionIdRef.current;
+    if (prevSid) {
+      void deletePcmChunksBySession(prevSid).catch(() => {});
+    }
+    pcmSessionIdRef.current = `pcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    pcmFlushedSeqRef.current = 0;
+    pcmPendingFlushSamplesRef.current = 0;
+    pcmPreviewRingRef.current = [];
+    pcmTotalSamplesRef.current = 0;
     pcmChunksRef.current = [];
     liveAsrTextRef.current = '';
     liveAsrErrorRef.current = null;
@@ -830,6 +892,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
     webSpeechInterimRef.current = '';
     webSpeechLiveRef.current = '';
     localChunkInFlightRef.current = false;
+    localAccumulatorRef.current?.reset();
+    localAccumulatorRef.current = null;
     lastChunkTotalSamplesRef.current = 0;
     localWordConfidencesRef.current = undefined;
     setLiveRecognizedText('');
@@ -878,6 +942,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       localChunkIntervalRef.current = null;
     }
     localChunkInFlightRef.current = false;
+    localAccumulatorRef.current?.reset();
+    localAccumulatorRef.current = null;
     if (timerIntervalRef.current) {
       window.clearInterval(timerIntervalRef.current);
       timerIntervalRef.current = null;
@@ -945,6 +1011,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       releasePrewarmedResources();
       stopAllCaptureResources();
       revokeActiveAudioUrl();
+      recycleLocalAsrWorker();
     };
   }, []);
 
@@ -1116,8 +1183,22 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
       let pauseCount = 0;
       let pitchContour: number[] | undefined;
 
+      const activePcmSid = pcmSessionIdRef.current;
+      let storedChunks: Array<{ samples: ArrayBuffer }> = [];
+      if (activePcmSid && pcmFlushedSeqRef.current > 0) {
+        flushPcmBufferToIdb();
+        storedChunks = await getPcmChunksBySession(activePcmSid).catch(() => []);
+      }
+
+      const pcmParts: Float32Array[] = storedChunks.map(
+        (c) => new Float32Array(c.samples)
+      );
       if (pcmChunksRef.current.length > 0) {
-        fullPcm = concatFloat32Arrays(pcmChunksRef.current);
+        pcmParts.push(...pcmChunksRef.current);
+      }
+
+      if (pcmParts.length > 0) {
+        fullPcm = concatFloat32Arrays(pcmParts);
         if (
           rawBlob.size > 0 &&
           fullPcm.length / 16000 < Math.max(1.5, recordingSecRef.current * 0.75)
@@ -1208,6 +1289,12 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           } catch (err: any) {
             if (generation !== captureGeneration.current) return;
             asrError = err?.message || t.shadowing.modelLoadFailed;
+          } finally {
+            // Only recycle worker after long sessions (> 120s); short takes reuse the warm session
+            // and rely on per-chunk try/finally tensor disposal to avoid repeated cold starts.
+            if (durationSec > 120) {
+              recycleLocalAsrWorker();
+            }
           }
         }
       } else {
@@ -1308,6 +1395,15 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         err?.message || t.shadowing.finalizeFailed
       );
       updateSessionState('ready');
+    } finally {
+      const sidToClean = pcmSessionIdRef.current;
+      if (sidToClean) {
+        void deletePcmChunksBySession(sidToClean).catch(() => {});
+      }
+      pcmChunksRef.current = [];
+      pcmPreviewRingRef.current = [];
+      pcmFlushedSeqRef.current = 0;
+      pcmPendingFlushSamplesRef.current = 0;
     }
   };
 
@@ -1450,11 +1546,16 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         externalAnalyserRef.current = analyser;
       }
 
-      // Route live ASR by difficulty: Regular -> Gemini Live; Hard -> Local Whisper ONNX Worker every ~2s
+      // Route live ASR by difficulty: Regular -> Gemini Live; Hard -> Accumulating SenseVoice-Small ONNX Worker
       if (snapshot.difficulty === 'regular') {
         openLiveAsrSocket(snapshot.language, generation);
       } else {
         setIsStreamingChunk(true);
+        const accumulator = new LocalAsrLiveAccumulator({
+          language: snapshot.language,
+          transcribeFn: (pcm, lang) => transcribeChunk('hard', pcm, lang),
+        });
+        localAccumulatorRef.current = accumulator;
         if (localChunkIntervalRef.current) {
           window.clearInterval(localChunkIntervalRef.current);
         }
@@ -1462,43 +1563,25 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           if (
             generation !== captureGeneration.current ||
             sessionStateRef.current !== 'recording' ||
-            localChunkInFlightRef.current
+            !localAccumulatorRef.current
           ) {
             return;
           }
-          const totalSamples = pcmChunksRef.current.reduce((s, a) => s + a.length, 0);
-          if (totalSamples < 16000 || totalSamples - lastChunkTotalSamplesRef.current < 16000) {
-            return;
-          }
-          lastChunkTotalSamplesRef.current = totalSamples;
-          const allPcm = concatFloat32Arrays(pcmChunksRef.current);
-          const maxWindowSamples = 16000 * 6;
-          const windowPcm =
-            allPcm.length > maxWindowSamples
-              ? allPcm.subarray(allPcm.length - maxWindowSamples)
-              : allPcm;
-
-          localChunkInFlightRef.current = true;
-          void transcribeChunk('hard', windowPcm, snapshot.language)
-            .then((res) => {
+          void localAccumulatorRef.current
+            .tick()
+            .then((accumulatedText) => {
               if (
-                generation !== captureGeneration.current ||
-                sessionStateRef.current !== 'recording'
+                accumulatedText &&
+                generation === captureGeneration.current &&
+                sessionStateRef.current === 'recording'
               ) {
-                return;
-              }
-              const chunkText = String(res.text || '').trim();
-              if (chunkText) {
-                setLiveRecognizedText(cleanRepetitionLoops(chunkText));
+                setLiveRecognizedText(accumulatedText);
               }
             })
-            .catch(() => {
-              // Keep recording smoothly; full pass runs on stop
-            })
-            .finally(() => {
-              localChunkInFlightRef.current = false;
+            .catch((err) => {
+              console.warn('[EchoLearning SenseVoice] Preview chunk skipped:', err);
             });
-        }, 2000);
+        }, 1600);
       }
 
       const handlePcmFrame = (rawChannel: Float32Array) => {
@@ -1509,6 +1592,26 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
         if (downsampled.length === 0) return;
 
         pcmChunksRef.current.push(downsampled);
+        pcmTotalSamplesRef.current += downsampled.length;
+        pcmPendingFlushSamplesRef.current += downsampled.length;
+
+        if (snapshot.difficulty === 'hard' && localAccumulatorRef.current) {
+          localAccumulatorRef.current.pushPcm(downsampled);
+        }
+
+        // Keep only a bounded ~6s ring buffer in RAM for rolling preview
+        pcmPreviewRingRef.current.push(downsampled);
+        let ringLen = pcmPreviewRingRef.current.reduce((s, a) => s + a.length, 0);
+        const maxRingSamples = 16000 * 6;
+        while (ringLen > maxRingSamples && pcmPreviewRingRef.current.length > 1) {
+          ringLen -= pcmPreviewRingRef.current.shift()!.length;
+        }
+
+        // Flush to IndexedDB pcm_chunks every ~6s (96,000 samples) to bound RAM on 30–40 min sessions
+        if (pcmPendingFlushSamplesRef.current >= 16000 * 6) {
+          flushPcmBufferToIdb();
+        }
+
         const liveSession = liveSessionRef.current;
         if (liveSession && liveSession.isOpen()) {
           liveSession.sendPcmChunk(float32ToInt16Bytes(downsampled));
@@ -2456,7 +2559,9 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                     <p className="text-xs text-[#e1e1ef] leading-relaxed max-h-20 overflow-y-auto transcript-scroll break-words">
                       {liveRecognizedText ||
                         (difficulty === 'hard'
-                          ? t.shadowing.localWhisperPlaceholder
+                          ? isWarmingLocalModel
+                            ? t.shadowing.warmingUpSenseVoice
+                            : t.shadowing.localWhisperPlaceholder
                           : t.shadowing.listeningForSpeech)}
                     </p>
                   </div>
@@ -2631,6 +2736,13 @@ export const RecognizedSpeechPreview: React.FC<RecognizedSpeechPreviewProps> = (
   const t = getTranslations(locale);
   const { sessionState, preview, recordedAudioUrl, finalizeError } = state;
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const liveTranscriptRef = useRef<HTMLParagraphElement | null>(null);
+
+  useEffect(() => {
+    const el = liveTranscriptRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [state.liveRecognizedText, sessionState]);
 
   if (
     sessionState !== 'recording' &&
@@ -2701,7 +2813,10 @@ export const RecognizedSpeechPreview: React.FC<RecognizedSpeechPreviewProps> = (
       </div>
 
       {isLiveSession && (
-        <p className="text-sm sm:text-base text-[#e1e1ef] leading-relaxed bg-[#0c0e17] border border-[#3b494c] rounded-xl p-4 break-words">
+        <p
+          ref={liveTranscriptRef}
+          className="text-sm sm:text-base text-[#e1e1ef] leading-relaxed bg-[#0c0e17] border border-[#3b494c] rounded-xl p-4 break-words max-h-48 overflow-y-auto transcript-scroll"
+        >
           {state.liveRecognizedText?.trim() ||
             (state.difficulty === 'hard'
               ? t.shadowing.localWhisperPlaceholder

@@ -50,12 +50,17 @@ test('base64 helpers round-trip binary bytes without Node Buffer', () => {
 test('extensionDb model sanitization and key masking work cleanly', () => {
   const sanitized = sanitizeModelOverrides({
     youtube: 'gemini-4-hydrogen',
-    dictionary: 'gemini-3.5-flash-lite',
+    subtitleLite: 'gemini-3.5-flash-lite',
     liveAsr: 'bad model with spaces',
   });
+  assert.equal(sanitized.subtitleLite, 'gemini-3.5-flash-lite');
   assert.equal(sanitized.dictionary, 'gemini-3.1-flash-lite');
   assert.equal(sanitized.liveAsr, DEFAULT_EXT_MODELS.liveAsr);
   assert.equal(maskApiKey('AIzaSyABCDEF123456'), 'AIzaSy••••••3456');
+
+  // Verify explicit gemini-3.5-flash-lite is no longer forcibly rewritten
+  const custom = sanitizeModelOverrides({ dictionary: 'gemini-3.5-flash-lite' });
+  assert.equal(custom.dictionary, 'gemini-3.5-flash-lite');
 });
 
 test('demoLesson provides offline EN + JA lessons and dictionary entries', () => {

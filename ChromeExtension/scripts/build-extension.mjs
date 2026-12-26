@@ -106,6 +106,17 @@ async function main() {
   // Build self-contained static scripts (classic IIFE for content script & isolated worker/worklet/background)
   console.log('[build:extension] Bundling classic IIFE content script & standalone static workers...');
   await esbuild({
+    entryPoints: [path.join(ROOT_DIR, 'src/content/youtubeMainBridge.ts')],
+    outfile: path.join(DIST_DIR, 'content/youtubeMainBridge.js'),
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    target: 'chrome116',
+    minify: true,
+    sourcemap: false,
+  });
+
+  await esbuild({
     entryPoints: [path.join(ROOT_DIR, 'src/content/youtubeBridge.ts')],
     outfile: path.join(DIST_DIR, 'content/youtubeBridge.js'),
     bundle: true,
@@ -170,6 +181,31 @@ async function main() {
   });
   const rawLocalAsr = await fs.readFile(localAsrOut, 'utf8');
   await fs.writeFile(localAsrOut, sanitizeLocalAsrWorkerBundle(rawLocalAsr), 'utf8');
+
+  // Build standalone static Furigana Web Worker (bundled Lindera IPADIC WASM)
+  console.log('[build:extension] Bundling standalone Furigana worker (workers/furigana.worker.js)...');
+  await esbuild({
+    entryPoints: [path.join(ROOT_DIR, 'src/workers/furigana.worker.ts')],
+    outfile: path.join(DIST_DIR, 'workers/furigana.worker.js'),
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: 'chrome116',
+    minify: true,
+    sourcemap: false,
+  });
+
+  // Copy bundled lindera-wasm-web-ipadic runtime & WASM dictionary into dist-extension/furigana/
+  console.log('[build:extension] Copying Lindera IPADIC WASM files into dist-extension/furigana/...');
+  const furiganaSrcDir = path.join(ROOT_DIR, 'node_modules/lindera-wasm-web-ipadic');
+  const furiganaDestDir = path.join(DIST_DIR, 'furigana');
+  await fs.mkdir(furiganaDestDir, { recursive: true });
+  for (const filename of ['lindera_wasm.js', 'lindera_wasm_bg.wasm']) {
+    await fs.copyFile(
+      path.join(furiganaSrcDir, filename),
+      path.join(furiganaDestDir, filename)
+    );
+  }
 
   // Copy local ONNX Runtime Web WASM/MJS runtime files into dist-extension/ort/
   console.log('[build:extension] Copying local ONNX Runtime Web files into dist-extension/ort/...');

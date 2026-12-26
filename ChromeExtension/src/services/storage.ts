@@ -308,6 +308,39 @@ function learningLanguage(record: RecordValue): boolean {
   return record.language === 'ja' || record.language === 'en';
 }
 
+function isOptionalTranslationsMap(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!object(value)) return false;
+  const allowedLocales = new Set(['en', 'ja', 'zh-Hant', 'zh-Hans']);
+  return Object.entries(value).every(([locale, segMap]) => {
+    if (!allowedLocales.has(locale)) return false;
+    if (!object(segMap)) return false;
+    return Object.values(segMap).every((text) => typeof text === 'string');
+  });
+}
+
+function isOptionalSessionKind(value: unknown): boolean {
+  return value === undefined || value === null || value === 'shadowing' || value === 'qa_only';
+}
+
+function isOptionalQaReport(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!object(value)) return false;
+  return (
+    learningLanguage(value) &&
+    strings(value, ['id', 'videoId', 'videoTitle', 'uiLocale', 'summary', 'createdAt']) &&
+    numbers(value, ['questionCount', 'overallScore']) &&
+    Number(value.questionCount) >= 1 &&
+    Number(value.questionCount) <= 10 &&
+    (value.scopedSegmentIds === undefined || textList(value.scopedSegmentIds)) &&
+    object(value.weightsApplied) &&
+    object(value.pillars) &&
+    Array.isArray(value.questions) &&
+    Array.isArray(value.turns) &&
+    Array.isArray(value.itemFeedback)
+  );
+}
+
 function validateRows<T>(value: unknown, label: string, test: (item: RecordValue) => boolean): T[] {
   if (!Array.isArray(value) || !value.every((item) => object(item) && test(item))) {
     throw new Error(`Invalid ${label} in the backup. No records were imported.`);
@@ -391,7 +424,9 @@ export async function previewStudyBackup(file: File): Promise<StudyData> {
             'actionableTip',
             'severity',
           ])
-      )
+      ) &&
+      isOptionalSessionKind(row.sessionKind) &&
+      isOptionalQaReport(row.qaReport)
     ).map(({ audioDataUrl: _strip, ...report }) => report),
     materials: validateRows(data.schemaVersion === 2 ? data.materials : [], 'materials', (row) =>
       learningLanguage(row) &&
@@ -399,6 +434,7 @@ export async function previewStudyBackup(file: File): Promise<StudyData> {
       typeof row.videoId === 'string' &&
       /^[A-Za-z0-9_-]{11}$/.test(row.videoId) &&
       numbers(row, ['durationSec']) &&
+      isOptionalTranslationsMap(row.translations) &&
       Array.isArray(row.segments) &&
       row.segments.every(
         (segment) =>

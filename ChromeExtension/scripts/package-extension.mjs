@@ -95,14 +95,33 @@ async function validateManifest() {
     }
   }
 
+  const mainWorldScript = (manifest.content_scripts || []).find(
+    (entry) =>
+      entry &&
+      entry.world === 'MAIN' &&
+      Array.isArray(entry.matches) &&
+      entry.matches.includes('https://www.youtube.com/*') &&
+      Array.isArray(entry.js) &&
+      entry.js.includes('content/youtubeMainBridge.js')
+  );
+  if (!mainWorldScript) {
+    throw new Error(
+      'manifest.json content_scripts must register content/youtubeMainBridge.js with world: "MAIN" on https://www.youtube.com/*'
+    );
+  }
+
   const requiredFiles = [
     'sidepanel.html',
     'mic-setup.html',
     'background.js',
+    'content/youtubeMainBridge.js',
     'content/youtubeBridge.js',
     'workers/acoustics.worker.js',
+    'workers/furigana.worker.js',
     'workers/localAsr.worker.js',
     'worklets/pcm-capture.worklet.js',
+    'furigana/lindera_wasm.js',
+    'furigana/lindera_wasm_bg.wasm',
     'ort/ort-wasm-simd-threaded.asyncify.wasm',
     'ort/ort-wasm-simd-threaded.asyncify.mjs',
     'ort/ort-wasm-simd-threaded.jsep.wasm',

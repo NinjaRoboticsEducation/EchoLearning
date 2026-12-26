@@ -210,10 +210,10 @@ test('4-language i18n covers Regular & Hard modes with zero zh-Hant Simplified l
   assert.equal(fs.existsSync(path.resolve('src/utils/phonetics.ts')), false);
 
   const workerSrc = fs.readFileSync(path.resolve('src/workers/localAsr.worker.ts'), 'utf8');
-  assert.ok(workerSrc.includes('onnx-community/whisper-base'));
-  assert.ok(workerSrc.includes('chunk_length_s: 30'));
-  assert.ok(workerSrc.includes('stride_length_s: 5'));
-  assert.equal(/AutoModelForCTC|AutoFeatureExtractor|wav2vec2|PhonemeRunner|HARD_MODEL_ID/.test(workerSrc), false);
+  assert.ok(workerSrc.includes('onnxruntime-web'));
+  assert.ok(workerSrc.includes('SENSEVOICE_CACHE_NAME'));
+  assert.ok(workerSrc.includes('runInferenceWithTensorDisposal'));
+  assert.equal(/@huggingface\/transformers|AutoModelForCTC|AutoFeatureExtractor|wav2vec2|PhonemeRunner|HARD_MODEL_ID/.test(workerSrc), false);
 
   const studioSrc = fs.readFileSync(path.resolve('src/components/ShadowingStudio.tsx'), 'utf8');
   assert.equal(/startDemoTake|handleSimulateDemoTake|Start Demo Take|phonemeComparison/i.test(studioSrc), false);

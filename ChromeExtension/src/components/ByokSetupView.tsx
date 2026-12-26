@@ -417,6 +417,7 @@ export const ByokSetupView: React.FC<ByokSetupViewProps> = ({
             {(
               [
                 ['youtube', t.byok.modelYoutube],
+                ['subtitleLite', t.byok.modelSubtitleLite],
                 ['liveAsr', t.byok.modelLiveAsr],
                 ['transcribe', t.byok.modelTranscribe],
                 ['dictionary', t.byok.modelDictionary],

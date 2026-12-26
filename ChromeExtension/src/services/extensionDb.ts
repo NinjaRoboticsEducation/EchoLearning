@@ -7,6 +7,7 @@ import {
   type SavedVocabularyItem,
   type ShadowingAssessmentReport,
   type ShadowingDifficulty,
+  type SubtitleQualityTier,
   type ThinkingLevel,
   type UiLocale,
   type VideoMaterial,
@@ -16,15 +17,17 @@ import type { ExtensionSettingsState, StorageEstimateInfo } from '../platform/ty
 import { clearLocalModels, getLocalModelCacheBytes } from '../workers/localAsrClient';
 
 export const EXT_DB_NAME = 'echolearning_ext_v1';
-export const EXT_DB_VERSION = 1;
+export const EXT_DB_VERSION = 2;
 
 export interface ExtModelOverrides extends GeminiModelsConfig {
+  subtitleLite: string;
   transcribe: string;
   tts: string;
 }
 
 export const DEFAULT_EXT_MODELS: ExtModelOverrides = {
   youtube: 'gemini-4-hydrogen',
+  subtitleLite: 'gemini-3.5-flash-lite',
   liveAsr: 'gemini-3.5-transcribe-live',
   coaching: 'gemini-4-hydrogen',
   dictionary: 'gemini-3.1-flash-lite',
@@ -36,11 +39,24 @@ const STORAGE_KEYS = {
   apiKey: 'geminiApiKey',
   uiLocale: 'uiLocale',
   youtubeThinkingLevel: 'youtubeThinkingLevel',
+  subtitleQualityTier: 'subtitleQualityTier',
+  showFurigana: 'showFurigana',
+  showTranslation: 'showTranslation',
   strictLiteralAsr: 'strictLiteralAsr',
   shadowingDifficulty: 'shadowingDifficulty',
   models: 'models',
   micPermissionGranted: 'micPermissionGranted',
 } as const;
+
+export interface PcmChunkRecord {
+  chunkKey: string;
+  sessionId: string;
+  seq: number;
+  sampleRate: number;
+  samples: ArrayBuffer;
+  byteLength: number;
+  createdAt: number;
+}
 
 interface DictionaryCacheRecord {
   cacheKey: string;
@@ -108,6 +124,10 @@ export function openExtensionDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('audio_recordings')) {
         const audio = db.createObjectStore('audio_recordings', { keyPath: 'recordingId' });
         audio.createIndex('by_createdAt', 'createdAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('pcm_chunks')) {
+        const pcm = db.createObjectStore('pcm_chunks', { keyPath: 'chunkKey' });
+        pcm.createIndex('by_sessionId', 'sessionId', { unique: false });
       }
     };
 
@@ -249,15 +269,12 @@ export function sanitizeModelOverrides(raw?: Partial<ExtModelOverrides> | null):
     }
     return fallback;
   };
-  const flashLite = pick(raw?.dictionary, DEFAULT_EXT_MODELS.dictionary);
   return {
     youtube: pick(raw?.youtube, DEFAULT_EXT_MODELS.youtube),
+    subtitleLite: pick(raw?.subtitleLite, DEFAULT_EXT_MODELS.subtitleLite),
     liveAsr: pick(raw?.liveAsr, DEFAULT_EXT_MODELS.liveAsr),
     coaching: pick(raw?.coaching, DEFAULT_EXT_MODELS.coaching),
-    dictionary:
-      flashLite.toLowerCase() === 'gemini-3.5-flash-lite'
-        ? 'gemini-3.1-flash-lite'
-        : flashLite,
+    dictionary: pick(raw?.dictionary, DEFAULT_EXT_MODELS.dictionary),
     transcribe: pick(raw?.transcribe, DEFAULT_EXT_MODELS.transcribe),
     tts: pick(raw?.tts, DEFAULT_EXT_MODELS.tts),
   };
@@ -268,6 +285,9 @@ export async function getExtensionSettings(): Promise<ExtensionSettingsState> {
     STORAGE_KEYS.apiKey,
     STORAGE_KEYS.uiLocale,
     STORAGE_KEYS.youtubeThinkingLevel,
+    STORAGE_KEYS.subtitleQualityTier,
+    STORAGE_KEYS.showFurigana,
+    STORAGE_KEYS.showTranslation,
     STORAGE_KEYS.strictLiteralAsr,
     STORAGE_KEYS.shadowingDifficulty,
     STORAGE_KEYS.models,
@@ -280,8 +300,21 @@ export async function getExtensionSettings(): Promise<ExtensionSettingsState> {
     uiLocaleRaw === 'ja' || uiLocaleRaw === 'zh-Hant' || uiLocaleRaw === 'zh-Hans'
       ? uiLocaleRaw
       : 'en';
-  const youtubeThinkingLevel: ThinkingLevel =
-    data[STORAGE_KEYS.youtubeThinkingLevel] === 'high' ? 'high' : 'medium';
+  // Enforce medium thinking strictly (migrating any legacy 'high' preference)
+  const youtubeThinkingLevel: ThinkingLevel = 'medium';
+  const tierRaw = data[STORAGE_KEYS.subtitleQualityTier];
+  const subtitleQualityTier: SubtitleQualityTier =
+    tierRaw === 'local' || tierRaw === 'high' || tierRaw === 'balanced'
+      ? tierRaw
+      : 'balanced';
+  const showFurigana =
+    typeof data[STORAGE_KEYS.showFurigana] === 'boolean'
+      ? (data[STORAGE_KEYS.showFurigana] as boolean)
+      : true;
+  const showTranslation =
+    typeof data[STORAGE_KEYS.showTranslation] === 'boolean'
+      ? (data[STORAGE_KEYS.showTranslation] as boolean)
+      : true;
   const strictLiteralAsr =
     typeof data[STORAGE_KEYS.strictLiteralAsr] === 'boolean'
       ? (data[STORAGE_KEYS.strictLiteralAsr] as boolean)
@@ -299,6 +332,9 @@ export async function getExtensionSettings(): Promise<ExtensionSettingsState> {
     maskedKeyHint: rawKey ? maskApiKey(rawKey) : undefined,
     uiLocale,
     youtubeThinkingLevel,
+    subtitleQualityTier,
+    showFurigana,
+    showTranslation,
     strictLiteralAsr,
     shadowingDifficulty,
     models,
@@ -309,6 +345,9 @@ export async function getExtensionSettings(): Promise<ExtensionSettingsState> {
 export async function updateExtensionSettings(patch: {
   uiLocale?: UiLocale;
   youtubeThinkingLevel?: ThinkingLevel;
+  subtitleQualityTier?: SubtitleQualityTier;
+  showFurigana?: boolean;
+  showTranslation?: boolean;
   strictLiteralAsr?: boolean;
   shadowingDifficulty?: ShadowingDifficulty;
   models?: Partial<ExtModelOverrides>;
@@ -318,7 +357,20 @@ export async function updateExtensionSettings(patch: {
   const nextWrite: Record<string, unknown> = {};
   if (patch.uiLocale) nextWrite[STORAGE_KEYS.uiLocale] = patch.uiLocale;
   if (patch.youtubeThinkingLevel) {
-    nextWrite[STORAGE_KEYS.youtubeThinkingLevel] = patch.youtubeThinkingLevel;
+    nextWrite[STORAGE_KEYS.youtubeThinkingLevel] = 'medium';
+  }
+  if (
+    patch.subtitleQualityTier === 'local' ||
+    patch.subtitleQualityTier === 'balanced' ||
+    patch.subtitleQualityTier === 'high'
+  ) {
+    nextWrite[STORAGE_KEYS.subtitleQualityTier] = patch.subtitleQualityTier;
+  }
+  if (typeof patch.showFurigana === 'boolean') {
+    nextWrite[STORAGE_KEYS.showFurigana] = patch.showFurigana;
+  }
+  if (typeof patch.showTranslation === 'boolean') {
+    nextWrite[STORAGE_KEYS.showTranslation] = patch.showTranslation;
   }
   if (typeof patch.strictLiteralAsr === 'boolean') {
     nextWrite[STORAGE_KEYS.strictLiteralAsr] = patch.strictLiteralAsr;
@@ -502,6 +554,92 @@ export async function getExtAudioRecordingBlob(recordingId: string): Promise<Blo
     (store) => store.get(recordingId)
   );
   return rec?.audioBlob ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Streaming PCM Chunks CRUD (IndexedDB v2 pcm_chunks store)
+// ---------------------------------------------------------------------------
+
+export async function putPcmChunk(record: {
+  sessionId: string;
+  seq: number;
+  sampleRate?: number;
+  samples: ArrayBuffer;
+  createdAt?: number;
+}): Promise<void> {
+  const chunk: PcmChunkRecord = {
+    chunkKey: `${record.sessionId}:${record.seq}`,
+    sessionId: record.sessionId,
+    seq: record.seq,
+    sampleRate: record.sampleRate ?? 16000,
+    samples: record.samples,
+    byteLength: record.samples.byteLength,
+    createdAt: record.createdAt ?? Date.now(),
+  };
+  await txPromise('pcm_chunks', 'readwrite', (store) => store.put(chunk));
+}
+
+export async function getPcmChunksBySession(sessionId: string): Promise<PcmChunkRecord[]> {
+  const db = await openExtensionDb();
+  return new Promise<PcmChunkRecord[]>((resolve, reject) => {
+    const tx = db.transaction('pcm_chunks', 'readonly');
+    const store = tx.objectStore('pcm_chunks');
+    const idx = store.index('by_sessionId');
+    const req = idx.getAll(IDBKeyRange.only(sessionId));
+    req.onsuccess = () => {
+      const rows = (req.result || []) as PcmChunkRecord[];
+      rows.sort((a, b) => a.seq - b.seq);
+      resolve(rows);
+    };
+    req.onerror = () => reject(req.error ?? new Error('Failed to read pcm_chunks by session'));
+  });
+}
+
+export async function deletePcmChunksBySession(sessionId: string): Promise<number> {
+  const db = await openExtensionDb();
+  return new Promise<number>((resolve, reject) => {
+    let deleted = 0;
+    const tx = db.transaction('pcm_chunks', 'readwrite');
+    const store = tx.objectStore('pcm_chunks');
+    const idx = store.index('by_sessionId');
+    const req = idx.openCursor(IDBKeyRange.only(sessionId));
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) {
+        cursor.delete();
+        deleted += 1;
+        cursor.continue();
+      }
+    };
+    tx.oncomplete = () => resolve(deleted);
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete pcm_chunks by session'));
+  });
+}
+
+export async function purgeStalePcmChunks(
+  maxAgeMs = 24 * 60 * 60 * 1000
+): Promise<number> {
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  const db = await openExtensionDb();
+  return new Promise<number>((resolve, reject) => {
+    let deleted = 0;
+    const tx = db.transaction('pcm_chunks', 'readwrite');
+    const store = tx.objectStore('pcm_chunks');
+    const req = store.openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) {
+        const rec = cursor.value as Partial<PcmChunkRecord>;
+        if (typeof rec.createdAt !== 'number' || rec.createdAt < cutoff) {
+          cursor.delete();
+          deleted += 1;
+        }
+        cursor.continue();
+      }
+    };
+    tx.oncomplete = () => resolve(deleted);
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to purge stale pcm_chunks'));
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -4,6 +4,88 @@ export type ThinkingLevel = 'medium' | 'high';
 
 export type UiLocale = 'en' | 'ja' | 'zh-Hant' | 'zh-Hans';
 
+// 3-tier subtitle generation mode persisted in chrome.storage.local
+export type SubtitleQualityTier = 'local' | 'balanced' | 'high';
+
+// Per-locale cached segment translations keyed by segment.id (keeps segment.translation as legacy fallback)
+export type MaterialTranslationsMap = Partial<
+  Record<UiLocale, Record<string, string>>
+>;
+
+// Post-Shadowing & Studio Interactive Q&A types
+export type QaQuestionCount = number;
+export type QaItemStatus = 'strong' | 'partial' | 'missed';
+export type QaAnswerMode = 'voice' | 'text';
+export type HistorySessionKind = 'shadowing' | 'qa_only';
+
+export interface QaQuestionItem {
+  id: string;
+  index: number;
+  topic: string;
+  questionText: string;
+  expectedKeyPoints: string[];
+  sourceSegmentIds?: string[];
+  sourceTimestampSec: number;
+  sourceEndTimestampSec?: number;
+}
+
+export interface QaAnswerTurn {
+  questionId: string;
+  answerMode: QaAnswerMode;
+  rawTranscript: string;
+  durationSec?: number;
+  pauseCount?: number;
+  hesitationRate?: number;
+  speechRateValue?: number;
+  meanCtcConfidence?: number | null;
+  lowConfidenceWords?: string[];
+  answeredAt: string;
+}
+
+export interface QaQuestionFeedback {
+  questionId: string;
+  status: QaItemStatus;
+  score: number;
+  userAnswer: string;
+  coveredKeyPoints: string[];
+  missedKeyPoints: string[];
+  feedback: string;
+  modelAnswer: string;
+  sourceSegmentIds?: string[];
+  sourceTimestampSec: number;
+}
+
+export interface QaPillarScores {
+  comprehensionRecall: number;       // Weight: 30% (37.5% if confidence N/A)
+  accuracyCompleteness: number;      // Weight: 30% (37.5% if confidence N/A)
+  expressionGrammarPhrasing: number; // Weight: 20% (25.0% if confidence N/A)
+  confidenceFluency: number | null;  // Weight: 20% (null if text-only)
+}
+
+export interface QaEvaluationReport {
+  id: string;
+  videoId: string;
+  videoTitle: string;
+  language: LanguageCode;
+  uiLocale: UiLocale;
+  questionCount: QaQuestionCount;
+  scopedSegmentIds?: string[];
+  sourceTier: 'cloud' | 'local_nano';
+  overallScore: number;
+  weightsApplied: {
+    comprehensionRecall: number;
+    accuracyCompleteness: number;
+    expressionGrammarPhrasing: number;
+    confidenceFluency: number;
+  };
+  pillars: QaPillarScores;
+  summary: string;
+  questions: QaQuestionItem[];
+  turns: QaAnswerTurn[];
+  itemFeedback: QaQuestionFeedback[];
+  createdAt: string;
+}
+
 export type CaptionSourceType =
   | 'curated_verified'
   | 'youtube_manual'
@@ -50,6 +132,7 @@ export interface VideoMaterial {
   captionSource: CaptionSourceType;
   captionNote: string;
   description?: string;
+  translations?: MaterialTranslationsMap;
   segments: TranscriptSegment[];
 }
 
@@ -283,6 +366,8 @@ export interface ShadowingAssessmentReport {
   isDemo?: boolean;
   difficulty?: ShadowingDifficulty;
   analysisMethod?: string;
+  sessionKind?: HistorySessionKind;
+  qaReport?: QaEvaluationReport;
 }
 
 export type ShadowingResult = ShadowingAssessmentReport;

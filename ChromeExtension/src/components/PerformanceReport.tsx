@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Info,
   Loader2,
+  MessageCircleQuestion,
   Play,
   RotateCcw,
   Volume2,
@@ -22,6 +23,10 @@ import {
 interface PerformanceReportProps {
   report: ShadowingAssessmentReport;
   locale?: UiLocale;
+  activeTab?: 'shadowing' | 'qa';
+  onTabChange?: (tab: 'shadowing' | 'qa') => void;
+  qaContent?: React.ReactNode;
+  onStartQa?: () => void;
   onReplayOriginalSegment?: () => void;
   onRetryPractice?: () => void;
   onRetryCoaching?: () => void;
@@ -643,10 +648,27 @@ const REPORT_COPY: Record<UiLocale, ReportCopy> = {
 export const PerformanceReport: React.FC<PerformanceReportProps> = ({
   report,
   locale = 'en',
+  activeTab: controlledTab,
+  onTabChange,
+  qaContent,
+  onStartQa,
   onReplayOriginalSegment,
   onRetryPractice,
   onRetryCoaching,
 }) => {
+  const [internalTab, setInternalTab] = useState<'shadowing' | 'qa'>(
+    report.sessionKind === 'qa_only' ? 'qa' : 'shadowing'
+  );
+  const currentTab = controlledTab ?? internalTab;
+  const setTab = (next: 'shadowing' | 'qa') => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
+  useEffect(() => {
+    if (!controlledTab) {
+      setInternalTab(report.sessionKind === 'qa_only' ? 'qa' : 'shadowing');
+    }
+  }, [report.id, report.sessionKind, controlledTab]);
   const copy = REPORT_COPY[locale] || REPORT_COPY.en;
   const t = getTranslations(locale);
   const [playingWord, setPlayingWord] = useState<string | null>(null);
@@ -903,8 +925,69 @@ export const PerformanceReport: React.FC<PerformanceReportProps> = ({
       (report.uiLocale || 'en') !== locale
   );
 
+  const showReportTabs = Boolean(qaContent || onStartQa || report.qaReport || report.sessionKind === 'qa_only');
+
   return (
     <div className="bg-[#1d1f29] border border-[#3b494c] rounded-2xl p-5 sm:p-6 space-y-5">
+      {showReportTabs && (
+        <div
+          role="tablist"
+          aria-label="Evaluation report view"
+          className="flex items-center gap-1.5 p-1 rounded-xl bg-[#0c0e17] border border-[#3b494c]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currentTab === 'shadowing'}
+            onClick={() => setTab('shadowing')}
+            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer truncate ${
+              currentTab === 'shadowing'
+                ? 'bg-[#00e5ff] text-[#001f24]'
+                : 'text-[#bac9cc] hover:text-[#e1e1ef]'
+            }`}
+          >
+            {t.qa.tabShadowing}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currentTab === 'qa'}
+            onClick={() => setTab('qa')}
+            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer truncate flex items-center justify-center gap-1.5 ${
+              currentTab === 'qa'
+                ? 'bg-[#00e5ff] text-[#001f24]'
+                : 'text-[#bac9cc] hover:text-[#e1e1ef]'
+            }`}
+          >
+            <MessageCircleQuestion className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t.qa.tabQa}</span>
+          </button>
+        </div>
+      )}
+
+      {currentTab === 'qa' && showReportTabs ? (
+        <div role="tabpanel" className="min-w-0">
+          {qaContent || (
+            <div className="p-4 rounded-xl bg-[#0c0e17] border border-[#3b494c] text-xs text-[#bac9cc]">
+              {report.qaReport?.summary || t.qa.launcherDesc}
+            </div>
+          )}
+        </div>
+      ) : report.sessionKind === 'qa_only' ? (
+        <div role="tabpanel" className="p-4 rounded-xl bg-[#0c0e17] border border-[#3b494c] text-xs text-[#bac9cc] space-y-2">
+          <p>{t.qa.launcherDesc}</p>
+          {onRetryPractice && (
+            <button
+              type="button"
+              onClick={onRetryPractice}
+              className="echo-primary text-xs cursor-pointer"
+            >
+              {copy.practiceAgain}
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
       {/* Section A: Overall Performance Score & Next Steps */}
       <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[#3b494c]/80">
         <div className="space-y-2 min-w-0">
@@ -980,6 +1063,21 @@ export const PerformanceReport: React.FC<PerformanceReportProps> = ({
             <RotateCcw className="w-3.5 h-3.5" />
             <span>{copy.practiceAgain}</span>
           </button>
+
+          {onStartQa && (
+            <button
+              type="button"
+              data-testid="report-start-qa-btn"
+              onClick={() => {
+                setTab('qa');
+                onStartQa();
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#0c0e17] hover:bg-[#282933] text-[#c3f5ff] border border-[#00e5ff]/50 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MessageCircleQuestion className="w-3.5 h-3.5 text-[#00e5ff]" />
+              <span>{t.qa.startBtn}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1622,6 +1720,8 @@ export const PerformanceReport: React.FC<PerformanceReportProps> = ({
             <span>{copy.applyAndShadowAgain}</span>
           </button>
         </div>
+      )}
+        </>
       )}
     </div>
   );

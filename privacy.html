@@ -59,9 +59,9 @@
   </head>
   <body>
     <main>
-      <span class="badge">Zero-Backend · Local-First · BYOK</span>
+      <span class="badge">Zero-Backend · Local-First · BYOK · v2.0.0</span>
       <h1>EchoLearning Chrome Extension — Privacy Policy</h1>
-      <p><strong>Effective Date:</strong> December 9, 2026</p>
+      <p><strong>Effective Date:</strong> December 26, 2026</p>
 
       <h2>1. Zero Analytics &amp; Zero Developer Servers</h2>
       <p>
@@ -71,8 +71,8 @@
       <h2>2. Data Stored 100% Locally on Your Device</h2>
       <ul>
         <li><strong>Gemini API Key (<code>chrome.storage.local</code>):</strong> Isolated strictly to <code>TRUSTED_CONTEXTS</code> (the extension Side Panel and Service Worker). Webpage scripts on YouTube cannot access it.</li>
-        <li><strong>Transcripts, Vocabulary &amp; History (<code>IndexedDB: echolearning_ext_v1</code>):</strong> Saved lessons, Furigana tokens, vocabulary cards, and 4-pillar shadowing reports stay locally in your browser.</li>
-        <li><strong>Audio Recordings, Local Whisper Model &amp; Caches (<code>IndexedDB</code> / <code>Cache Storage</code>):</strong> Practice voice recordings, dictionary cache entries, pronunciation TTS audio, and optional one-time Hard Mode Local Whisper (<code>whisper-base</code>) weights stay on your device. You can export a JSON backup, clear caches, clear local AI models, or delete your key anytime in Settings.</li>
+        <li><strong>Transcripts, Vocabulary, Q&amp;A &amp; History (<code>IndexedDB: echolearning_ext_v1</code> v2):</strong> Saved lessons, Furigana tokens (generated offline with bundled Lindera IPADIC WASM), vocabulary cards, Interactive Q&amp;A sessions, and 4-pillar shadowing reports stay locally in your browser.</li>
+        <li><strong>Audio Recordings, PCM Chunks, Local SenseVoice Model &amp; Caches (<code>IndexedDB</code> / <code>Cache Storage</code>):</strong> Practice voice recordings, temporary/session PCM audio chunks (<code>pcm_chunks</code>, enabling long 30–40 minute sessions), dictionary cache entries, pronunciation TTS audio, and optional one-time Hard Mode Local <strong>SenseVoice-Small (INT8)</strong> weights (<code>echo-sensevoice-cache</code>) stay on your device. You can export a JSON backup, clear caches, clear local AI models, or delete your key anytime in Settings.</li>
       </ul>
 
       <h2>3. Data Sent Directly from Chrome to Google Gemini (User-Initiated Only)</h2>
@@ -80,14 +80,18 @@
         When you explicitly trigger AI features using your own API key, Chrome sends only the relevant request directly to <code>https://generativelanguage.googleapis.com</code> (and <code>https://www.youtube.com/oembed</code> for public video titles):
       </p>
       <ul>
-        <li><strong>YouTube Video URLs/Titles:</strong> Sent only when you click <em>Generate Learning Transcript</em>.</li>
+        <li><strong>YouTube Video URLs &amp; Captions:</strong> In <strong>Local Offline</strong> mode, YouTube captions are read directly from the active YouTube page via a same-origin helper (<code>content/youtubeMainBridge.js</code>, <code>world: "MAIN"</code>) with <strong>zero</strong> Gemini API calls and offline Japanese Furigana generation (bundled Lindera WASM). In <strong>Balanced AI</strong> (<code>gemini-3.5-flash-lite</code>) and <strong>High Accuracy</strong> (<code>gemini-4-hydrogen</code> Medium Thinking) modes, only the caption text or YouTube video URL you select is sent directly to Google Gemini when you click <em>Generate Learning Transcript</em>.</li>
+        <li><strong>Interactive Q&amp;A (Scoped to Practiced Clips):</strong> When you generate or submit answers in Interactive Q&amp;A, only the transcript lines you practiced and your typed or voice-transcribed answers are sent to Google Gemini (with optional on-device Chrome <code>LanguageModel</code> / <code>Translator</code> fallback when supported by your browser and quota is reached).</li>
         <li><strong>Clicked Words &amp; Sentences:</strong> Sent only when you click a word for contextual dictionary lookup or TTS pronunciation (when not cached locally).</li>
-        <li><strong>Microphone Shadowing Audio:</strong> In <strong>Regular Mode (Gemini Live)</strong>, microphone audio is sent directly to Google Gemini for real-time transcription and pronunciation coaching when an API key is configured. In <strong>Hard Mode (Local Whisper)</strong>, speech recognition runs 100% locally inside Chrome via WebGPU/WASM using cached <code>onnx-community/whisper-base</code> weights (downloaded once from Hugging Face only after you grant optional permission). Built-in Demo Lessons run 4-pillar acoustic scoring 100% locally offline without sending audio anywhere.</li>
+        <li><strong>Microphone Shadowing &amp; Q&amp;A Audio:</strong> In <strong>Regular Mode (Gemini Live)</strong>, microphone audio is sent directly to Google Gemini for real-time transcription and pronunciation coaching when an API key is configured. In <strong>Hard Mode (Local SenseVoice-Small INT8)</strong>, speech recognition runs 100% locally inside Chrome via WebGPU/WASM using cached <code>DennisHuang648/SenseVoiceSmall-onnx</code> weights (<code>model_quant.onnx</code>, <code>am.mvn</code>, <code>tokens.json</code> — ~230 MB, downloaded once from Hugging Face only after you explicitly click <em>Download &amp; Activate</em> and grant optional host permission to <code>https://huggingface.co/*</code> and <code>https://*.hf.co/*</code>). Built-in Demo Lessons run 4-pillar acoustic scoring 100% locally offline without sending audio anywhere.</li>
       </ul>
 
       <h2>4. Limited Use Commitment</h2>
       <p>
-        EchoLearning does not sell user data, does not use data for advertising or creditworthiness, and only reads active YouTube tab URLs when syncing your Side Panel lesson with YouTube.
+        EchoLearning does not sell user data, does not use data for advertising or creditworthiness, and only runs content scripts on <code>https://www.youtube.com/*</code> to read captions, synchronize playback, enforce segment-bounded auto-pausing, prevent unintended autoplay jumps, and detect ads while your Side Panel lesson is active.
+      </p>
+      <p>
+        Data sent directly to Google Gemini is governed by your Google AI Studio / Google API Terms of Service and Google Privacy Policy. EchoLearning never intercepts or stores copies of those requests on developer servers.
       </p>
     </main>
   </body>

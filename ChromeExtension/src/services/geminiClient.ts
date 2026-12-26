@@ -10,6 +10,8 @@ import type {
   AudioPhonemeIssue,
   DictionaryLookupResult,
   LanguageCode,
+  MaterialTranslationsMap,
+  TranscriptSegment,
   UiLocale,
   VideoMaterial,
   WordToken,
@@ -24,6 +26,7 @@ import {
   getExtensionSettings,
   getGeminiApiKey,
 } from './extensionDb';
+import { stripInlineFuriganaFromText } from './furiganaUtils';
 
 export type { UiLocale };
 export { normalizeUiLocale };
@@ -223,8 +226,11 @@ export async function withGeminiRetry<T>(
   operation: () => Promise<T>,
   maxAttempts = 3,
   baseDelayMs = 800,
-  onRetry?: (attempt: number, maxAttempts: number, status: number, waitMs: number) => void
+  onRetry?: (attempt: number, maxAttempts: number, status: number, waitMs: number) => void,
+  options?: { maxQuotaAttempts?: number }
 ): Promise<T> {
+  const maxQuotaAttempts = Math.max(1, options?.maxQuotaAttempts ?? 2);
+  let quotaAttempts = 0;
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
@@ -240,6 +246,16 @@ export async function withGeminiRetry<T>(
         /high demand|overloaded|UNAVAILABLE/i.test(rawErrMsg);
       if (!retryable || attempt >= maxAttempts) {
         break;
+      }
+      if (status === 429) {
+        quotaAttempts += 1;
+        if (quotaAttempts >= maxQuotaAttempts) {
+          break;
+        }
+        const waitMs = 500 + Math.random() * 700;
+        onRetry?.(attempt + 1, maxAttempts, 429, waitMs);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
       }
       const jitter = Math.random() * 250;
       const waitMs = Math.min(8000, baseDelayMs * 2 ** (attempt - 1) + jitter);
@@ -643,10 +659,18 @@ interface RawYouTubeMaterial {
   segments?: RawYouTubeSegment[];
 }
 
+export function isSameBaseLanguage(
+  sourceLanguage: LanguageCode,
+  targetLocale: UiLocale
+): boolean {
+  return sourceLanguage === targetLocale;
+}
+
 export async function generateYouTubeShadowingMaterialBrowser(params: {
   videoId: string;
   preferredLanguage: LanguageCode;
   thinkingLevel: 'medium' | 'high';
+  uiLocale?: UiLocale;
   title?: string;
   channel?: string;
   maxAttempts?: number;
@@ -661,6 +685,7 @@ export async function generateYouTubeShadowingMaterialBrowser(params: {
   }) => void;
 }): Promise<VideoMaterial> {
   const { videoId, preferredLanguage, thinkingLevel } = params;
+  const uiLocale = normalizeUiLocale(params.uiLocale);
   const maxAttempts = Math.max(1, params.maxAttempts ?? 4);
   const watchUrl = canonicalYouTubeUrl(videoId);
   const ctx = await requireClientContext();
@@ -670,18 +695,22 @@ export async function generateYouTubeShadowingMaterialBrowser(params: {
       ? { title: params.title, channel: params.channel }
       : await fetchYouTubeOembed(videoId);
 
-  const resolvedThinking =
-    thinkingLevel === 'high' ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM;
+  // Always lock YouTube High Accuracy multimodal transcription to Medium thinking
+  const resolvedThinking = ThinkingLevel.MEDIUM;
 
+  const sameLang = isSameBaseLanguage(preferredLanguage, uiLocale);
   const prompt = [
     'You are EchoLearning’s verbatim YouTube audio transcriber for language shadowing.',
     'Listen directly to the video’s audio track and produce accurate, verbatim, timestamped shadowing segments.',
     `Preferred target language hint: ${preferredLanguage === 'ja' ? 'Japanese ("ja")' : 'English ("en")'}.`,
+    `Learner UI translation locale: ${uiLocale}.`,
     'Rules:',
     '1. Transcribe spoken words verbatim in the spoken language. Do NOT summarize or paraphrase.',
     '2. Split into natural 3–10 second shadowing sentences/clauses with accurate monotonic `start_ms` and `end_ms` timestamps.',
-    '3. For Japanese audio: populate `furigana` using `漢字(かんじ)` inline ruby notation for every Kanji word (e.g., `日本語(にほんご)を勉強(べんきょう)します。`) and provide a concise English `translation`.',
-    '4. For English audio: leave `furigana` as an empty string and provide a brief learner-friendly `translation` or gloss only when idiomatic.',
+    sameLang
+      ? '3. If the spoken language matches the learner UI locale, leave `translation` empty to save tokens.'
+      : `3. Provide a concise natural \`translation\` in ${describeOutputLanguage(uiLocale)} (unless spoken audio already matches ${uiLocale}).`,
+    '4. For Japanese audio: populate `furigana` using `漢字(かんじ)` inline ruby notation for every Kanji word (e.g., `日本語(にほんご)を勉強(べんきょう)します。`). For English audio: leave `furigana` empty.',
     '5. Include 1–3 useful `key_vocab` entries per segment where helpful.',
     '6. Cover the spoken dialogue cleanly across the video.',
   ].join('\n');
@@ -771,7 +800,9 @@ export async function generateYouTubeShadowingMaterialBrowser(params: {
       );
       prevEndSec = endTime;
 
-      const text = s.original_text!.trim();
+      const rawText = s.original_text!.trim();
+      const text =
+        detectedLang === 'ja' ? stripInlineFuriganaFromText(rawText) || rawText : rawText;
       const furigana =
         detectedLang === 'ja' && typeof s.furigana === 'string' && s.furigana.trim()
           ? s.furigana.trim()
@@ -811,20 +842,385 @@ export async function generateYouTubeShadowingMaterialBrowser(params: {
   }
 
   const durationSec = Number(Math.max(10, segments[segments.length - 1].endTime).toFixed(1));
+  const translations: MaterialTranslationsMap = {};
+  if (!isSameBaseLanguage(detectedLang, uiLocale)) {
+    const localeMap: Record<string, string> = {};
+    for (const seg of segments) {
+      if (seg.translation) {
+        localeMap[seg.id] = seg.translation;
+      }
+    }
+    if (Object.keys(localeMap).length > 0) {
+      translations[uiLocale] = localeMap;
+    }
+  } else {
+    for (const seg of segments) {
+      seg.translation = undefined;
+    }
+  }
 
+  const detectedLangUpper = detectedLang.toUpperCase();
   return {
     videoId,
     title: meta.title,
     channel: meta.channel,
     language: detectedLang,
-    level:
-      (parsed.level || '').trim() ||
-      (detectedLang === 'ja' ? 'Intermediate (JLPT N3)' : 'Intermediate (B1-B2)'),
+    level: `${ctx.models.youtube} medium thinking (${detectedLangUpper})`,
     durationSec,
     captionSource: 'ai_generated',
-    captionNote: `Direct YouTube audio transcription via ${ctx.models.youtube} (${thinkingLevel} thinking) · Cached locally in IndexedDB.`,
+    captionNote: `Direct YouTube audio transcription via ${ctx.models.youtube} (medium thinking) · Cached locally in IndexedDB.`,
+    ...(Object.keys(translations).length > 0 ? { translations } : {}),
     segments,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 1b. Balanced Tier Paragraph-Window Subtitle Refinement & Batch Translation
+// ---------------------------------------------------------------------------
+
+export interface SubtitleChunkWindow {
+  beforeContext: Array<{ id: string; text: string }>;
+  targetCues: Array<{ id: string; text: string; startTime: number; endTime: number }>;
+  afterContext: Array<{ id: string; text: string }>;
+}
+
+/**
+ * Splits segments into paragraph-window chunks (default 12 cues, within 10–15)
+ * with 1–2 overlapping read-only context cues before and after each chunk.
+ */
+export function chunkSegmentsWithOverlap(
+  segments: TranscriptSegment[],
+  chunkSize = 12,
+  overlap = 2
+): SubtitleChunkWindow[] {
+  const safeChunkSize = Math.max(1, Math.floor(chunkSize));
+  const safeOverlap = Math.max(0, Math.min(2, Math.floor(overlap)));
+  const windows: SubtitleChunkWindow[] = [];
+
+  for (let start = 0; start < segments.length; start += safeChunkSize) {
+    const end = Math.min(segments.length, start + safeChunkSize);
+    const beforeStart = Math.max(0, start - safeOverlap);
+    const afterEnd = Math.min(segments.length, end + safeOverlap);
+    windows.push({
+      beforeContext: segments.slice(beforeStart, start).map((s) => ({
+        id: s.id,
+        text: s.text,
+      })),
+      targetCues: segments.slice(start, end).map((s) => ({
+        id: s.id,
+        text: s.text,
+        startTime: s.startTime,
+        endTime: s.endTime,
+      })),
+      afterContext: segments.slice(end, afterEnd).map((s) => ({
+        id: s.id,
+        text: s.text,
+      })),
+    });
+  }
+  return windows;
+}
+
+const BALANCED_CHUNK_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    segments: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING },
+          text: { type: Type.STRING },
+          translation: { type: Type.STRING },
+        },
+        required: ['id', 'text'],
+      },
+    },
+  },
+  required: ['segments'],
+};
+
+const TRANSLATE_BATCH_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    items: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING },
+          translation: { type: Type.STRING },
+        },
+        required: ['id', 'translation'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+export interface BalancedRefinedCue {
+  id: string;
+  text: string;
+  furigana?: string;
+  translation?: string;
+}
+
+export async function runWithSubtitleLite404Fallback<T>(params: {
+  primaryModel: string;
+  fallbackModel: string;
+  execute: (model: string) => Promise<T>;
+}): Promise<{ result: T; modelUsed: string; used404Fallback: boolean }> {
+  try {
+    const result = await params.execute(params.primaryModel);
+    return { result, modelUsed: params.primaryModel, used404Fallback: false };
+  } catch (err) {
+    const status = extractGeminiStatusCode(err);
+    if (status === 404 && params.fallbackModel && params.fallbackModel !== params.primaryModel) {
+      console.warn(
+        `[EchoLearning Gemini] Model ${params.primaryModel} returned 404; falling back to ${params.fallbackModel}.`
+      );
+      const result = await params.execute(params.fallbackModel);
+      return { result, modelUsed: params.fallbackModel, used404Fallback: true };
+    }
+    throw err;
+  }
+}
+
+export async function generateBalancedSubtitleChunksBrowser(params: {
+  segments: TranscriptSegment[];
+  language: LanguageCode;
+  uiLocale: UiLocale;
+  chunkSize?: number;
+  overlap?: number;
+  maxAttempts?: number;
+  onProgress?: (completedChunks: number, totalChunks: number, model: string) => void;
+  onRetry?: (attempt: number, maxAttempts: number, model: string, status: number) => void;
+  _generateJsonOverride?: (model: string, prompt: string) => Promise<string>;
+  _modelsOverride?: { subtitleLite: string; dictionary: string };
+}): Promise<{
+  refinedById: Map<string, BalancedRefinedCue>;
+  modelUsed: string;
+  used404Fallback: boolean;
+}> {
+  const { segments, language, uiLocale } = params;
+  const maxAttempts = Math.max(1, params.maxAttempts ?? 4);
+  const skipTranslation = isSameBaseLanguage(language, uiLocale);
+  const windows = chunkSegmentsWithOverlap(
+    segments,
+    params.chunkSize ?? 12,
+    params.overlap ?? 2
+  );
+
+  let primaryModel = params._modelsOverride?.subtitleLite || DEFAULT_EXT_MODELS.subtitleLite;
+  let fallbackModel = params._modelsOverride?.dictionary || DEFAULT_EXT_MODELS.dictionary;
+  let callModelJson: (model: string, prompt: string) => Promise<string>;
+
+  if (params._generateJsonOverride) {
+    callModelJson = params._generateJsonOverride;
+  } else {
+    const ctx = await requireClientContext();
+    primaryModel = ctx.models.subtitleLite || DEFAULT_EXT_MODELS.subtitleLite;
+    fallbackModel = ctx.models.dictionary || DEFAULT_EXT_MODELS.dictionary;
+    callModelJson = async (model, prompt) => {
+      const res = await withGeminiRetry(
+        () =>
+          ctx.standard.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: BALANCED_CHUNK_SCHEMA,
+            },
+          }),
+        maxAttempts,
+        800,
+        (nextAttempt, totalAttempts, status) => {
+          params.onRetry?.(nextAttempt, totalAttempts, model, status);
+        },
+        { maxQuotaAttempts: 2 }
+      );
+      return res.text || '{}';
+    };
+  }
+
+  const refinedById = new Map<string, BalancedRefinedCue>();
+  let activeModel = primaryModel;
+  let used404Fallback = false;
+
+  for (let i = 0; i < windows.length; i += 1) {
+    const win = windows[i];
+    const allowedIds = new Set(win.targetCues.map((c) => c.id));
+    const prompt = [
+      'You are EchoLearning’s subtitle proofreader and translator for language shadowing.',
+      `Source audio language: ${language === 'ja' ? 'Japanese ("ja")' : 'English ("en")'}.`,
+      `Target learner UI locale: ${uiLocale}.`,
+      'Rules:',
+      '1. Process ONLY `targetCues`. Use `beforeContext` and `afterContext` as read-only context for homophones and pronouns.',
+      '2. Strictly preserve every cue `id`. Do NOT merge, split, drop, or invent IDs. Return exactly one item per target cue.',
+      '3. Fix obvious ASR typos, punctuation, capitalization (EN), and context-wrong Kanji homophones (JA). Keep spoken meaning faithful.',
+      language === 'ja'
+        ? '4. Focus EXCLUSIVELY on correcting the extracted Japanese subtitle text in `text`. NEVER insert furigana, hiragana readings in parentheses `(...)`/`（...）`, brackets `[...]`, or `<ruby>`/`<rt>` HTML tags directly into `text`. The UI renders furigana separately above Kanji characters.'
+        : '4. Keep `text` clean with no ruby/HTML markup or pronunciation annotations.',
+      skipTranslation
+        ? '5. Leave `translation` as an empty string (source matches learner UI language).'
+        : `5. Populate \`translation\` with a concise, natural translation in ${describeOutputLanguage(uiLocale)}.`,
+      JSON.stringify({
+        beforeContext: win.beforeContext,
+        targetCues: win.targetCues.map((c) => ({ id: c.id, text: c.text })),
+        afterContext: win.afterContext,
+      }),
+    ].join('\n');
+
+    const { result: rawText, modelUsed, used404Fallback: fellBack } =
+      await runWithSubtitleLite404Fallback({
+        primaryModel: activeModel,
+        fallbackModel,
+        execute: (model) => callModelJson(model, prompt),
+      });
+
+    if (fellBack) {
+      activeModel = modelUsed;
+      used404Fallback = true;
+    }
+
+    try {
+      const parsed = JSON.parse(rawText || '{}') as {
+        segments?: Array<{
+          id?: string;
+          text?: string;
+          translation?: string;
+        }>;
+      };
+      if (Array.isArray(parsed.segments)) {
+        for (const item of parsed.segments) {
+          if (!item || typeof item.id !== 'string' || !allowedIds.has(item.id)) continue;
+          const orig = win.targetCues.find((c) => c.id === item.id);
+          const candidateText =
+            typeof item.text === 'string' && item.text.trim()
+              ? item.text.trim()
+              : orig?.text || '';
+          const text =
+            language === 'ja'
+              ? stripInlineFuriganaFromText(candidateText) || orig?.text || ''
+              : candidateText;
+          refinedById.set(item.id, {
+            id: item.id,
+            text,
+            translation:
+              !skipTranslation &&
+              typeof item.translation === 'string' &&
+              item.translation.trim()
+                ? item.translation.trim()
+                : undefined,
+          });
+        }
+      }
+    } catch {
+      // Keep original cue text if a single chunk returns malformed JSON
+    }
+
+    params.onProgress?.(i + 1, windows.length, activeModel);
+  }
+
+  return { refinedById, modelUsed: activeModel, used404Fallback };
+}
+
+export async function translateSegmentsBatchBrowser(params: {
+  segments: Array<{ id: string; text: string }>;
+  sourceLanguage: LanguageCode;
+  targetUiLocale: UiLocale;
+  batchSize?: number;
+  _generateJsonOverride?: (model: string, prompt: string) => Promise<string>;
+  _modelsOverride?: { subtitleLite: string; dictionary: string };
+}): Promise<{
+  translationsById: Record<string, string>;
+  modelUsed: string;
+  used404Fallback: boolean;
+}> {
+  const { segments, sourceLanguage, targetUiLocale } = params;
+  if (segments.length === 0 || isSameBaseLanguage(sourceLanguage, targetUiLocale)) {
+    return {
+      translationsById: {},
+      modelUsed: params._modelsOverride?.subtitleLite || DEFAULT_EXT_MODELS.subtitleLite,
+      used404Fallback: false,
+    };
+  }
+
+  let primaryModel = params._modelsOverride?.subtitleLite || DEFAULT_EXT_MODELS.subtitleLite;
+  let fallbackModel = params._modelsOverride?.dictionary || DEFAULT_EXT_MODELS.dictionary;
+  let callModelJson: (model: string, prompt: string) => Promise<string>;
+
+  if (params._generateJsonOverride) {
+    callModelJson = params._generateJsonOverride;
+  } else {
+    const ctx = await requireClientContext();
+    primaryModel = ctx.models.subtitleLite || DEFAULT_EXT_MODELS.subtitleLite;
+    fallbackModel = ctx.models.dictionary || DEFAULT_EXT_MODELS.dictionary;
+    callModelJson = async (model, prompt) => {
+      const res = await withGeminiRetry(
+        () =>
+          ctx.standard.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: TRANSLATE_BATCH_SCHEMA,
+            },
+          }),
+        2,
+        600,
+        undefined,
+        { maxQuotaAttempts: 2 }
+      );
+      return res.text || '{}';
+    };
+  }
+
+  const batchSize = Math.max(1, params.batchSize ?? 25);
+  const translationsById: Record<string, string> = {};
+  let activeModel = primaryModel;
+  let used404Fallback = false;
+
+  for (let start = 0; start < segments.length; start += batchSize) {
+    const batch = segments.slice(start, start + batchSize);
+    const allowedIds = new Set(batch.map((s) => s.id));
+    const prompt = [
+      `Translate each subtitle segment from ${sourceLanguage === 'ja' ? 'Japanese' : 'English'} into ${describeOutputLanguage(targetUiLocale)}.`,
+      'Strictly preserve each `id`. Return concise, natural translations matching the spoken tone.',
+      JSON.stringify(batch),
+    ].join('\n');
+
+    const { result: rawText, modelUsed, used404Fallback: fellBack } =
+      await runWithSubtitleLite404Fallback({
+        primaryModel: activeModel,
+        fallbackModel,
+        execute: (model) => callModelJson(model, prompt),
+      });
+
+    if (fellBack) {
+      activeModel = modelUsed;
+      used404Fallback = true;
+    }
+
+    const parsed = JSON.parse(rawText || '{}') as {
+      items?: Array<{ id?: string; translation?: string }>;
+    };
+    if (Array.isArray(parsed.items)) {
+      for (const item of parsed.items) {
+        if (
+          item &&
+          typeof item.id === 'string' &&
+          allowedIds.has(item.id) &&
+          typeof item.translation === 'string' &&
+          item.translation.trim()
+        ) {
+          translationsById[item.id] = item.translation.trim();
+        }
+      }
+    }
+  }
+
+  return { translationsById, modelUsed: activeModel, used404Fallback };
 }
 
 // ---------------------------------------------------------------------------
@@ -1164,7 +1560,13 @@ function summarizeWordDiffHotspots(detReport: Record<string, unknown>): string {
   const source =
     priority.length > 0
       ? priority
-      : diff.filter((t) => t && (t.status === 'omitted' || t.status === 'substituted'));
+      : diff.filter(
+          (t) =>
+            t &&
+            (t.status === 'omitted' ||
+              t.status === 'substituted' ||
+              t.status === 'stt_uncertain')
+        );
 
   const items = source.slice(0, 18).map((tok) => {
     const status = String(tok.status || 'discrepancy');
@@ -1172,6 +1574,12 @@ function summarizeWordDiffHotspots(detReport: Record<string, unknown>): string {
     const spoken = String(tok.word || '').trim();
     if (status === 'substituted' && expected && spoken && expected !== spoken) {
       return `${expected} -> ${spoken} (substituted)`;
+    }
+    if (status === 'stt_uncertain') {
+      const note = typeof tok.explanation === 'string' && tok.explanation.trim()
+        ? ` — ${tok.explanation.trim()}`
+        : '';
+      return `${expected || spoken} (SenseVoice low confidence${note})`;
     }
     return `${expected || spoken} (${status})`;
   });

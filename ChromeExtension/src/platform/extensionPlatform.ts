@@ -2,6 +2,7 @@ import type {
   BackgroundRequest,
   BackgroundResponse,
   ExtractedYouTubeCaptions,
+  YouTubeBridgeCaptionCheckResponse,
   YouTubeBridgeCaptionResponse,
   YouTubeTabInfo,
 } from '../background/messages';
@@ -12,8 +13,14 @@ import {
   mergeAudioCoachingIntoReportBrowser,
   type WavAcoustics,
 } from '../services/acousticsBrowser';
-import { buildMaterialFromExtractedCaptions } from '../services/captionFallback';
 import {
+  buildBalancedCaptionMaterial,
+  buildLocalCaptionMaterial,
+  buildMaterialFromExtractedCaptions,
+  routeFetchTranscriptTiers,
+} from '../services/captionFallback';
+import {
+  extractCaptionTracksFromPlayerResponse,
   extractCaptionsWithInnertubeFallback,
   extractInnertubeApiKeyFromText,
   extractPlayerResponseFromText,
@@ -38,6 +45,7 @@ import {
   getGeminiApiKey,
   importExtStudyBackup,
   maskApiKey,
+  purgeStalePcmChunks,
   setExtCachedDictionary,
   setExtCachedTts,
   setGeminiApiKey,
@@ -51,6 +59,7 @@ import {
 import {
   base64ToUint8,
   clearCachedGeminiClients,
+  extractGeminiStatusCode,
   extractYouTubeIdBrowser,
   fetchYouTubeOembed,
   GeminiApiError,
@@ -58,22 +67,26 @@ import {
   GeminiServiceUnavailableError,
   generateTieredShadowingCoachingBrowser,
   generateYouTubeShadowingMaterialBrowser,
+  isSameBaseLanguage,
   lookupDictionaryWithGeminiBrowser,
   NATIVE_AUDIO_COACHING_MAX_SEC,
   sha256HexBrowser,
   synthesizePronunciationWavBrowser,
   tokenizeSentenceBrowser,
   transcribeAudioWithGeminiBrowser,
+  translateSegmentsBatchBrowser,
   uint8ToBase64,
   validateGeminiApiKey,
 } from '../services/geminiClient';
 import { connectBrowserLiveAsr } from '../services/liveAsrClient';
+import { translateBatchLocal } from '../services/localAiService';
 import {
   normalizeShadowingDifficulty,
   type DictionaryLookupResult,
   type LanguageCode,
   type SavedMaterial,
   type ShadowingDifficulty,
+  type SubtitleQualityTier,
   type SystemStatus,
   type ThinkingLevel,
   type TranscribePreviewResult,
@@ -83,6 +96,7 @@ import {
 } from '../types';
 import { analyzeWavInWorker, evaluateTakeInWorker } from '../workers/acousticsClient';
 import type {
+  CaptionAvailabilityInfo,
   EchoPlatform,
   LiveAsrCallbacks,
   LiveAsrSessionHandle,
@@ -111,12 +125,39 @@ function sendBackgroundMessage(req: BackgroundRequest): Promise<BackgroundRespon
   });
 }
 
-async function fetchYouTubeCaptionsViaBridgeOrDirect(
+export class NoYouTubeCaptionsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NoYouTubeCaptionsError';
+  }
+}
+
+function normalizeExtractedCaptionsMeta(
+  cap: ExtractedYouTubeCaptions,
+  meta: { title: string; channel: string }
+): ExtractedYouTubeCaptions {
+  return {
+    ...cap,
+    title:
+      cap.title && !cap.title.startsWith('YouTube Video (')
+        ? cap.title
+        : meta.title || cap.title,
+    channel:
+      cap.channel && cap.channel !== 'YouTube Creator'
+        ? cap.channel
+        : meta.channel || cap.channel,
+  };
+}
+
+async function tryRelayCaptionsFromTab(
   videoId: string,
   preferredLanguage: LanguageCode,
   meta: { title: string; channel: string }
-): Promise<ExtractedYouTubeCaptions | null> {
-  // 1. Try active/matching YouTube tab via youtubeBridge.ts
+): Promise<{
+  captions: ExtractedYouTubeCaptions | null;
+  isReceivingEndMissing?: boolean;
+  error?: string;
+}> {
   const relayResp = await sendBackgroundMessage({
     type: 'BG_RELAY_TO_YOUTUBE_TAB',
     command: {
@@ -125,65 +166,100 @@ async function fetchYouTubeCaptionsViaBridgeOrDirect(
       preferredLanguage,
     },
   });
-  if (relayResp.ok && 'bridgeResponse' in relayResp) {
+  if (!relayResp.ok) {
+    console.warn('[EchoLearning Captions] Tab relay failed:', relayResp.error);
+    return {
+      captions: null,
+      isReceivingEndMissing: Boolean(relayResp.isReceivingEndMissing),
+      error: relayResp.error,
+    };
+  }
+  if ('bridgeResponse' in relayResp) {
     const captionResp = relayResp.bridgeResponse as YouTubeBridgeCaptionResponse | undefined;
     if (captionResp?.ok && captionResp.captions && captionResp.captions.cues.length > 0) {
-      const cap = captionResp.captions;
       return {
-        ...cap,
-        title:
-          cap.title && !cap.title.startsWith('YouTube Video (')
-            ? cap.title
-            : meta.title || cap.title,
-        channel:
-          cap.channel && cap.channel !== 'YouTube Creator'
-            ? cap.channel
-            : meta.channel || cap.channel,
+        captions: normalizeExtractedCaptionsMeta(captionResp.captions, meta),
       };
+    }
+    if (captionResp?.error) {
+      console.warn('[EchoLearning Captions] YouTube bridge caption error:', captionResp.error);
+      return { captions: null, error: captionResp.error };
+    }
+  }
+  return { captions: null };
+}
+
+async function fetchYouTubeCaptionsViaBridgeOrDirect(
+  videoId: string,
+  preferredLanguage: LanguageCode,
+  meta: { title: string; channel: string }
+): Promise<ExtractedYouTubeCaptions | null> {
+  // 1. Try any open/matching YouTube tab via youtubeBridge.ts -> MAIN-world bridge (Origin: https://www.youtube.com)
+  const relay = await tryRelayCaptionsFromTab(videoId, preferredLanguage, meta);
+  if (relay.captions) return relay.captions;
+
+  // 2. Fallback: direct watch page fetch from Side Panel (only if tab wasn't orphaned, works for non-POT-gated tracks)
+  if (!relay.isReceivingEndMissing) {
+    try {
+      const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+      const res = await fetch(watchUrl, { credentials: 'omit' });
+      if (res.ok) {
+        const html = await res.text();
+        const playerResponse = extractPlayerResponseFromText(html, videoId);
+        const innertubeApiKey = extractInnertubeApiKeyFromText(html);
+        const directCaptions = await extractCaptionsWithInnertubeFallback({
+          videoId,
+          preferredLanguage,
+          initialPlayerResponse: playerResponse,
+          innertubeApiKey,
+          htmlText: html,
+          credentials: 'omit',
+        });
+        if (directCaptions && directCaptions.cues.length > 0) {
+          return normalizeExtractedCaptionsMeta(directCaptions, meta);
+        }
+      }
+    } catch (err) {
+      console.warn('[EchoLearning Captions] Direct Side Panel caption fetch failed:', err);
     }
   }
 
-  // 2. Fallback: direct fetch to youtube.com/watch (permitted by host_permissions)
-  try {
-    const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
-    const res = await fetch(watchUrl, { credentials: 'include' });
-    if (!res.ok) return null;
-    const html = await res.text();
-    const playerResponse = extractPlayerResponseFromText(html, videoId);
-    const innertubeApiKey = extractInnertubeApiKeyFromText(html);
-    const directCaptions = await extractCaptionsWithInnertubeFallback({
+  // 3. Auto-open/navigate/reload stale YouTube tab so MAIN-world bridge executes with Origin: https://www.youtube.com
+  if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+    const openResp = await sendBackgroundMessage({
+      type: 'BG_OPEN_YOUTUBE_VIDEO',
       videoId,
-      preferredLanguage,
-      initialPlayerResponse: playerResponse,
-      innertubeApiKey,
-      htmlText: html,
-      credentials: 'include',
+      reloadIfStale: true,
     });
-    return {
-      ...directCaptions,
-      title:
-        directCaptions.title && !directCaptions.title.startsWith('YouTube Video (')
-          ? directCaptions.title
-          : meta.title || directCaptions.title,
-      channel:
-        directCaptions.channel && directCaptions.channel !== 'YouTube Creator'
-          ? directCaptions.channel
-          : meta.channel || directCaptions.channel,
-    };
-  } catch {
-    return null;
+    if (openResp.ok) {
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const polled = await tryRelayCaptionsFromTab(videoId, preferredLanguage, meta);
+        if (polled.captions) return polled.captions;
+      }
+    } else {
+      console.warn('[EchoLearning Captions] Failed to open/reload YouTube tab:', openResp.error);
+    }
   }
+
+  return null;
+}
+
+function isQuotaError(err: unknown): boolean {
+  if (err instanceof NoYouTubeCaptionsError) return false;
+  if (err instanceof GeminiQuotaError) return true;
+  return extractGeminiStatusCode(err) === 429;
 }
 
 function isServiceUnavailableFallbackError(err: unknown): boolean {
-  if (
-    err instanceof GeminiServiceUnavailableError ||
-    err instanceof GeminiQuotaError
-  ) {
+  if (err instanceof NoYouTubeCaptionsError) {
+    return false;
+  }
+  if (err instanceof GeminiServiceUnavailableError) {
     return true;
   }
   if (err instanceof GeminiApiError) {
-    if (err.statusCode === 503 || err.statusCode === 504 || err.statusCode === 429) {
+    if (err.statusCode === 503 || err.statusCode === 504) {
       return true;
     }
     if (
@@ -201,6 +277,7 @@ async function ensureInitialDemoMaterials(): Promise<void> {
   if (seededOnBoot) return;
   seededOnBoot = true;
   try {
+    void purgeStalePcmChunks().catch(() => {});
     const existing = await getAllExtMaterials();
     if (existing.length === 0) {
       await seedDemoLessonsIfEmpty();
@@ -272,9 +349,7 @@ export const extensionPlatform: EchoPlatform = {
 
   async updateSystemSettings(patch: Record<string, unknown>): Promise<SystemStatus> {
     const nextThinking: ThinkingLevel | undefined =
-      patch.youtube_thinking_level === 'high' || patch.youtubeThinkingLevel === 'high'
-        ? 'high'
-        : patch.youtube_thinking_level === 'medium' || patch.youtubeThinkingLevel === 'medium'
+      patch.youtube_thinking_level !== undefined || patch.youtubeThinkingLevel !== undefined
         ? 'medium'
         : undefined;
 
@@ -340,95 +415,173 @@ export const extensionPlatform: EchoPlatform = {
         );
       }
 
-      const t = getTranslations(req.uiLocale || 'en');
+      const uiLocale = req.uiLocale || 'en';
+      const t = getTranslations(uiLocale);
       const settings = await getExtensionSettings().catch(() => null);
       const primaryModel = settings?.models?.youtube || 'gemini-4-hydrogen';
+      const balancedModel = settings?.models?.subtitleLite || 'gemini-3.5-flash-lite';
+      const requestedTier: SubtitleQualityTier =
+        req.subtitleQualityTier || settings?.subtitleQualityTier || 'balanced';
 
       req.onProgress?.({
         message: t.home.checkingLibrary,
-        progress: 18,
+        progress: 16,
       });
 
       const meta = await fetchYouTubeOembed(videoId);
-      req.onProgress?.({
-        title: meta.title,
-        message: t.home.attemptProgress(1, 4, primaryModel),
-        progress: 35,
-      });
-
-      let material: VideoMaterial;
-      try {
-        material = await generateYouTubeShadowingMaterialBrowser({
-          videoId,
-          preferredLanguage: req.preferredLanguage,
-          thinkingLevel: req.thinkingLevel,
-          title: meta.title,
-          channel: meta.channel,
-          maxAttempts: 4,
-          onProgress: (info) => {
-            const msg =
-              info.attempt === 1
-                ? t.home.attemptProgress(info.attempt, info.maxAttempts, info.model)
-                : t.home.attemptBusyRetrying(
-                    info.attempt,
-                    info.maxAttempts,
-                    info.model,
-                    info.status || 503
-                  );
-            req.onProgress?.({
-              title: meta.title,
-              message: msg,
-              progress: info.progress,
-            });
-          },
-        });
-      } catch (err) {
-        if (!isServiceUnavailableFallbackError(err)) {
-          throw err;
-        }
-
-        const switchingNotice = t.home.fallbackSwitchingNotice(primaryModel);
-        req.onProgress?.({
-          title: meta.title,
-          message: switchingNotice,
-          progress: 76,
-          fallbackNotice: switchingNotice,
-        });
-
+      let cachedCaptions: ExtractedYouTubeCaptions | null = null;
+      const loadCaptionsOnce = async (): Promise<ExtractedYouTubeCaptions> => {
+        if (cachedCaptions) return cachedCaptions;
         req.onProgress?.({
           title: meta.title,
           message: t.home.fallbackExtractingCaptions,
-          progress: 82,
-          fallbackNotice: switchingNotice,
+          progress: 38,
         });
-
-        const extractedCaptions = await fetchYouTubeCaptionsViaBridgeOrDirect(
+        const extracted = await fetchYouTubeCaptionsViaBridgeOrDirect(
           videoId,
           req.preferredLanguage,
           meta
         );
-        if (!extractedCaptions || extractedCaptions.cues.length === 0) {
-          throw new GeminiServiceUnavailableError(
-            t.home.fallbackNoCaptionsError(primaryModel),
-            503
-          );
+        if (!extracted || extracted.cues.length === 0) {
+          throw new NoYouTubeCaptionsError(t.home.noCaptionsExtractedError);
         }
+        cachedCaptions = extracted;
+        return extracted;
+      };
 
-        material = await buildMaterialFromExtractedCaptions({
-          captions: extractedCaptions,
-          primaryModel,
-          enrichWithFlashLite: true,
-        });
-      }
-
-      req.onProgress?.({
-        title: material.title,
-        message: 'Saving shadowing transcript locally...',
-        progress: 92,
+      const routed = await routeFetchTranscriptTiers({
+        requestedTier,
+        isQuotaError,
+        isUnavailableError: isServiceUnavailableFallbackError,
+        notices: {
+          highToBalanced: t.home.downgradeHighToBalanced,
+          balancedToLocal: t.home.downgradeBalancedToLocal,
+          balancedUnavailableToLocal: t.home.balancedUnavailableFallback(balancedModel),
+        },
+        onStepDown: (nextTier, notice) => {
+          req.onProgress?.({
+            title: meta.title,
+            message: notice,
+            progress: nextTier === 'balanced' ? 50 : 72,
+            downgradeNotice: notice,
+            effectiveTier: nextTier,
+          });
+        },
+        runHigh: async () => {
+          req.onProgress?.({
+            title: meta.title,
+            message: t.home.attemptProgress(1, 4, primaryModel),
+            progress: 32,
+          });
+          return generateYouTubeShadowingMaterialBrowser({
+            videoId,
+            preferredLanguage: req.preferredLanguage,
+            thinkingLevel: req.thinkingLevel,
+            uiLocale,
+            title: meta.title,
+            channel: meta.channel,
+            maxAttempts: 4,
+            onProgress: (info) => {
+              const msg =
+                info.attempt === 1
+                  ? t.home.attemptProgress(info.attempt, info.maxAttempts, info.model)
+                  : t.home.attemptBusyRetrying(
+                      info.attempt,
+                      info.maxAttempts,
+                      info.model,
+                      info.status || 503
+                    );
+              req.onProgress?.({
+                title: meta.title,
+                message: msg,
+                progress: info.progress,
+              });
+            },
+          });
+        },
+        runHigh503Fallback: async () => {
+          const switchingNotice = t.home.fallbackSwitchingNotice(primaryModel);
+          req.onProgress?.({
+            title: meta.title,
+            message: switchingNotice,
+            progress: 76,
+            fallbackNotice: switchingNotice,
+          });
+          let captions: ExtractedYouTubeCaptions;
+          try {
+            captions = await loadCaptionsOnce();
+          } catch (capErr) {
+            if (capErr instanceof NoYouTubeCaptionsError) {
+              throw new GeminiServiceUnavailableError(
+                t.home.fallbackNoCaptionsError(primaryModel),
+                503
+              );
+            }
+            throw capErr;
+          }
+          return buildMaterialFromExtractedCaptions({
+            captions,
+            primaryModel,
+            enrichWithFlashLite: true,
+          });
+        },
+        runBalanced: async (downgradeNotice) => {
+          const captions = await loadCaptionsOnce();
+          const { material } = await buildBalancedCaptionMaterial({
+            captions,
+            uiLocale,
+            downgradeNotice,
+            maxAttempts: 4,
+            onRetry: (attempt, maxAttempts, model, status) => {
+              req.onProgress?.({
+                title: meta.title,
+                message: t.home.attemptBusyRetrying(attempt, maxAttempts, model, status),
+                progress: Math.min(82, 42 + attempt * 8),
+                downgradeNotice,
+                effectiveTier: 'balanced',
+              });
+            },
+            onProgress: (done, total, model) => {
+              const pct = 45 + Math.round((done / Math.max(1, total)) * 42);
+              req.onProgress?.({
+                title: meta.title,
+                message: t.home.balancedChunkProgress(done, total, model),
+                progress: pct,
+                downgradeNotice,
+                effectiveTier: 'balanced',
+              });
+            },
+          });
+          return material;
+        },
+        runLocal: async (downgradeNotice) => {
+          const captions = await loadCaptionsOnce();
+          req.onProgress?.({
+            title: meta.title,
+            message: t.home.localProcessingProgress,
+            progress: 78,
+            downgradeNotice,
+            effectiveTier: 'local',
+          });
+          return buildLocalCaptionMaterial({
+            captions,
+            uiLocale,
+            downgradeNotice,
+          });
+        },
       });
 
-      await upsertExtMaterial(material);
-      return material;
+      req.onProgress?.({
+        title: routed.material.title,
+        message: 'Saving shadowing transcript locally...',
+        progress: 94,
+        downgradeNotice: routed.downgradeNotice,
+        translatorNeedsDownload: routed.translatorNeedsDownload,
+        effectiveTier: routed.effectiveTier,
+      });
+
+      await upsertExtMaterial(routed.material);
+      return routed.material;
     },
 
     retokenizeSegment(text: string, language: LanguageCode): Promise<WordToken[]> {
@@ -865,6 +1018,207 @@ export const extensionPlatform: EchoPlatform = {
 
     setShadowingDifficulty(difficulty: ShadowingDifficulty) {
       return updateExtensionSettings({ shadowingDifficulty: difficulty });
+    },
+
+    setSubtitleQualityTier(tier: SubtitleQualityTier) {
+      return updateExtensionSettings({ subtitleQualityTier: tier });
+    },
+
+    setReaderPreferences(prefs: { showFurigana?: boolean; showTranslation?: boolean }) {
+      return updateExtensionSettings(prefs);
+    },
+
+    async checkCaptionsAvailable(videoId: string): Promise<CaptionAvailabilityInfo> {
+      if (!videoId || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+        return { ok: false, hasCaptions: false, languages: [], isAutoGenerated: false };
+      }
+
+      const relayResp = await sendBackgroundMessage({
+        type: 'BG_RELAY_TO_YOUTUBE_TAB',
+        command: {
+          type: 'YT_CMD_CHECK_CAPTIONS',
+          videoId,
+        },
+      });
+      if (relayResp.ok && 'bridgeResponse' in relayResp) {
+        const res = relayResp.bridgeResponse as YouTubeBridgeCaptionCheckResponse | undefined;
+        if (res?.ok) {
+          return res;
+        }
+      }
+
+      try {
+        const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+        const resp = await fetch(watchUrl, { credentials: 'include' });
+        if (!resp.ok) {
+          return { ok: false, hasCaptions: false, languages: [], isAutoGenerated: false };
+        }
+        const html = await resp.text();
+        const playerResponse = extractPlayerResponseFromText(html, videoId);
+        if (!playerResponse) {
+          return { ok: false, hasCaptions: false, languages: [], isAutoGenerated: false };
+        }
+        const tracks = extractCaptionTracksFromPlayerResponse(playerResponse);
+        const languages = Array.from(
+          new Set(tracks.map((t) => (t.languageCode || '').trim()).filter(Boolean))
+        );
+        const hasManual = tracks.some(
+          (t) => t.kind !== 'asr' && !String(t.vssId || '').startsWith('a.')
+        );
+        return {
+          ok: true,
+          hasCaptions: tracks.length > 0,
+          languages,
+          isAutoGenerated: tracks.length > 0 && !hasManual,
+        };
+      } catch {
+        return { ok: false, hasCaptions: false, languages: [], isAutoGenerated: false };
+      }
+    },
+
+    async ensureMaterialTranslation(
+      material: VideoMaterial,
+      targetUiLocale: UiLocale,
+      tierHint?: SubtitleQualityTier
+    ) {
+      if (isSameBaseLanguage(material.language, targetUiLocale)) {
+        return {
+          material,
+          translated: false,
+          fromCache: false,
+          skippedSameLanguage: true,
+        };
+      }
+
+      const existingMap = material.translations?.[targetUiLocale] || {};
+      const missingSegs = material.segments.filter((seg) => {
+        if (typeof existingMap[seg.id] === 'string' && existingMap[seg.id].trim()) {
+          return false;
+        }
+        if (
+          targetUiLocale === 'en' &&
+          typeof seg.translation === 'string' &&
+          seg.translation.trim()
+        ) {
+          return false;
+        }
+        return seg.text.trim().length > 0;
+      });
+
+      if (missingSegs.length === 0) {
+        return {
+          material,
+          translated: true,
+          fromCache: true,
+          skippedSameLanguage: false,
+        };
+      }
+
+      const settings = await getExtensionSettings().catch(() => null);
+      const effectiveTier: SubtitleQualityTier =
+        tierHint || settings?.subtitleQualityTier || 'balanced';
+      const t = getTranslations(targetUiLocale);
+
+      const applyAndPersist = async (newEntries: Record<string, string>) => {
+        const mergedLocaleMap: Record<string, string> = {
+          ...existingMap,
+          ...newEntries,
+        };
+        const updatedMaterial: VideoMaterial = {
+          ...material,
+          translations: {
+            ...(material.translations || {}),
+            [targetUiLocale]: mergedLocaleMap,
+          },
+        };
+        await upsertExtMaterial(updatedMaterial).catch(() => {});
+        return updatedMaterial;
+      };
+
+      if (effectiveTier === 'local') {
+        const localRes = await translateBatchLocal(
+          missingSegs.map((s) => s.text),
+          material.language,
+          targetUiLocale
+        );
+        if (localRes.needsDownload) {
+          return {
+            material,
+            translated: false,
+            fromCache: false,
+            skippedSameLanguage: false,
+            translatorNeedsDownload: true,
+          };
+        }
+        if (localRes.translations) {
+          const newEntries: Record<string, string> = {};
+          for (let i = 0; i < missingSegs.length; i += 1) {
+            const val = (localRes.translations[i] || '').trim();
+            if (val) newEntries[missingSegs[i].id] = val;
+          }
+          const updated = await applyAndPersist(newEntries);
+          return {
+            material: updated,
+            translated: Object.keys(newEntries).length > 0,
+            fromCache: false,
+            skippedSameLanguage: false,
+          };
+        }
+        return {
+          material,
+          translated: false,
+          fromCache: false,
+          skippedSameLanguage: false,
+        };
+      }
+
+      // Balanced / High tier: batch translate via `subtitleLite` (with 404 fallback + 429 downgrade to local)
+      try {
+        const { translationsById } = await translateSegmentsBatchBrowser({
+          segments: missingSegs.map((s) => ({ id: s.id, text: s.text })),
+          sourceLanguage: material.language,
+          targetUiLocale,
+        });
+        const updated = await applyAndPersist(translationsById);
+        return {
+          material: updated,
+          translated: Object.keys(translationsById).length > 0,
+          fromCache: false,
+          skippedSameLanguage: false,
+        };
+      } catch (err) {
+        if (isQuotaError(err)) {
+          const localRes = await translateBatchLocal(
+            missingSegs.map((s) => s.text),
+            material.language,
+            targetUiLocale
+          );
+          if (localRes.translations) {
+            const newEntries: Record<string, string> = {};
+            for (let i = 0; i < missingSegs.length; i += 1) {
+              const val = (localRes.translations[i] || '').trim();
+              if (val) newEntries[missingSegs[i].id] = val;
+            }
+            const updated = await applyAndPersist(newEntries);
+            return {
+              material: updated,
+              translated: Object.keys(newEntries).length > 0,
+              fromCache: false,
+              skippedSameLanguage: false,
+              downgradeNotice: t.home.downgradeBalancedToLocal,
+            };
+          }
+          return {
+            material,
+            translated: false,
+            fromCache: false,
+            skippedSameLanguage: false,
+            translatorNeedsDownload: localRes.needsDownload,
+            downgradeNotice: t.home.downgradeBalancedToLocal,
+          };
+        }
+        throw err;
+      }
     },
   },
 };

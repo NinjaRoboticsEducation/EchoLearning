@@ -387,20 +387,25 @@ export function extractInnertubeApiKeyFromText(text: string): string | null {
 export async function fetchInnertubePlayerResponse(params: {
   videoId: string;
   apiKey: string;
+  clientName?: 'ANDROID' | 'IOS';
   credentials?: RequestCredentials;
   fetchImpl?: typeof fetch;
 }): Promise<YouTubePlayerResponse | null> {
   const fetchFn = params.fetchImpl ?? fetch;
+  const clientName = params.clientName ?? 'ANDROID';
+  const clientVersion = clientName === 'IOS' ? '20.10.4' : '20.10.38';
+  // Never send Web cookies to mobile InnerTube endpoints; YouTube rejects or POT-gates cookie-bearing ANDROID/IOS calls.
+  const credentials: RequestCredentials = params.credentials ?? 'omit';
   const url = `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(params.apiKey)}`;
   const res = await fetchFn(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    ...(params.credentials ? { credentials: params.credentials } : {}),
+    credentials,
     body: JSON.stringify({
       context: {
         client: {
-          clientName: 'ANDROID',
-          clientVersion: '20.10.38',
+          clientName,
+          clientVersion,
         },
       },
       videoId: params.videoId,
@@ -411,6 +416,23 @@ export async function fetchInnertubePlayerResponse(params: {
     return (await res.json()) as YouTubePlayerResponse;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Detects YouTube Web POT-gated timedtext URLs (`exp=xpe` without a `pot=` token),
+ * which return HTTP 200 with 0 bytes in browser fetches.
+ */
+export function isPotGatedCaptionUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.replace(/&amp;/g, '&'), 'https://www.youtube.com');
+    const exp = parsed.searchParams.get('exp') || '';
+    const hasXpe = exp.split(',').includes('xpe') || parsed.searchParams.get('exp') === 'xpe';
+    const hasPot = Boolean(parsed.searchParams.get('pot'));
+    return hasXpe && !hasPot;
+  } catch {
+    return /\bexp=[^&#]*xpe/i.test(rawUrl) && !/[?&]pot=/i.test(rawUrl);
   }
 }
 
@@ -425,8 +447,12 @@ export async function extractCaptionsWithInnertubeFallback(params: {
 }): Promise<ExtractedYouTubeCaptions> {
   let lastError: unknown = null;
 
-  // 1. Try initial web playerResponse first if available
-  if (params.initialPlayerResponse) {
+  const apiKey =
+    params.innertubeApiKey?.trim() ||
+    (params.htmlText ? extractInnertubeApiKeyFromText(params.htmlText) : null);
+
+  const tryInitial = async (): Promise<ExtractedYouTubeCaptions | null> => {
+    if (!params.initialPlayerResponse) return null;
     try {
       return await extractCaptionsFromPlayerResponse({
         playerResponse: params.initialPlayerResponse,
@@ -437,30 +463,57 @@ export async function extractCaptionsWithInnertubeFallback(params: {
       });
     } catch (err) {
       lastError = err;
+      return null;
     }
-  }
+  };
 
-  // 2. Fallback: YouTube InnerTube ANDROID player endpoint (returns non-empty timedtext tracks without web POT gate)
-  const apiKey =
-    params.innertubeApiKey?.trim() ||
-    (params.htmlText ? extractInnertubeApiKeyFromText(params.htmlText) : null);
-
-  if (apiKey) {
-    const androidResponse = await fetchInnertubePlayerResponse({
-      videoId: params.videoId,
-      apiKey,
-      credentials: params.credentials,
-      fetchImpl: params.fetchImpl,
-    });
-    if (androidResponse) {
-      return await extractCaptionsFromPlayerResponse({
-        playerResponse: androidResponse,
-        videoId: params.videoId,
-        preferredLanguage: params.preferredLanguage,
-        credentials: params.credentials,
-        fetchImpl: params.fetchImpl,
-      });
+  const tryMobileInnertube = async (): Promise<ExtractedYouTubeCaptions | null> => {
+    if (!apiKey) return null;
+    for (const clientName of ['ANDROID', 'IOS'] as const) {
+      try {
+        const mobileResponse = await fetchInnertubePlayerResponse({
+          videoId: params.videoId,
+          apiKey,
+          clientName,
+          credentials: 'omit',
+          fetchImpl: params.fetchImpl,
+        });
+        if (!mobileResponse) continue;
+        return await extractCaptionsFromPlayerResponse({
+          playerResponse: mobileResponse,
+          videoId: params.videoId,
+          preferredLanguage: params.preferredLanguage,
+          credentials: 'omit',
+          fetchImpl: params.fetchImpl,
+        });
+      } catch (err) {
+        lastError = err;
+      }
     }
+    return null;
+  };
+
+  // Detect POT-gated Web caption URL (`&exp=xpe` without `&pot=`) to skip wasted 0-byte roundtrips.
+  const initialSelected = params.initialPlayerResponse
+    ? selectBestCaptionTrack(
+        extractCaptionTracksFromPlayerResponse(params.initialPlayerResponse),
+        params.preferredLanguage
+      )
+    : null;
+  const preferMobileFirst = Boolean(
+    apiKey && initialSelected && isPotGatedCaptionUrl(initialSelected.baseUrl)
+  );
+
+  if (preferMobileFirst) {
+    const mobileCaptions = await tryMobileInnertube();
+    if (mobileCaptions) return mobileCaptions;
+    const webCaptions = await tryInitial();
+    if (webCaptions) return webCaptions;
+  } else {
+    const webCaptions = await tryInitial();
+    if (webCaptions) return webCaptions;
+    const mobileCaptions = await tryMobileInnertube();
+    if (mobileCaptions) return mobileCaptions;
   }
 
   throw lastError instanceof Error

@@ -3,9 +3,9 @@ import {
   AlertTriangle,
   ChevronRight,
   FolderOpen,
-  Info,
   Link2,
   Loader2,
+  MessageCircleQuestion,
   Mic,
   RefreshCw,
   Sparkles,
@@ -16,7 +16,11 @@ import logoImg from './assets/logo.png';
 import type { YouTubeTabInfo } from './background/messages';
 import { getTranslations, LOCALE_LABELS, UI_LOCALES } from './i18n/translations';
 import { platform } from './platform';
+import { formatTranscriptSourceTag } from './services/captionFallback';
 import { DEMO_EN_MATERIAL, DEMO_JA_MATERIAL } from './services/demoLesson';
+import { isSameBaseLanguage } from './services/geminiClient';
+import { createOrDownloadTranslator } from './services/localAiService';
+import { buildQaOnlyHistoryRecord } from './services/qaService';
 import { extractYouTubeId } from './utils/youtube';
 import {
   applyContinuousSegmentSelection,
@@ -27,11 +31,13 @@ import {
   DiffToken,
   LanguageCode,
   normalizeShadowingDifficulty,
+  QaEvaluationReport,
   SavedMaterial,
   SavedVocabularyItem,
   ShadowingAssessmentReport,
   ShadowingDifficulty,
   ShadowingMode,
+  SubtitleQualityTier,
   SystemStatus,
   ThinkingLevel,
   TranscriptSegment,
@@ -64,6 +70,7 @@ import {
   ShadowingStudio,
 } from './components/ShadowingStudio';
 import { PerformanceReport } from './components/PerformanceReport';
+import { QaSessionView } from './components/QaSessionView';
 import {
   SessionHistoryView,
   VocabularyVaultView,
@@ -133,6 +140,15 @@ export default function App() {
         if (!hasLocal && settings.uiLocale && settings.uiLocale !== 'en') {
           setLocale(settings.uiLocale);
         }
+        if (settings.subtitleQualityTier) {
+          setSubtitleQualityTier(settings.subtitleQualityTier);
+        }
+        if (typeof settings.showFurigana === 'boolean') {
+          setShowFurigana(settings.showFurigana);
+        }
+        if (typeof settings.showTranslation === 'boolean') {
+          setShowTranslation(settings.showTranslation);
+        }
       })
       .catch(() => {});
     return () => {
@@ -149,8 +165,13 @@ export default function App() {
     loadPracticeHistory()
   );
 
-  // Gemini Cloud System Status & Preferences
-  const [youtubeThinkingLevel, setYoutubeThinkingLevel] = useState<ThinkingLevel>('medium');
+  // Gemini Cloud System Status & Preferences (always locked to medium thinking)
+  const youtubeThinkingLevel: ThinkingLevel = 'medium';
+  const [subtitleQualityTier, setSubtitleQualityTier] = useState<SubtitleQualityTier>('balanced');
+  const [activeTabNoCaptions, setActiveTabNoCaptions] = useState(false);
+  const [downgradeStatusPill, setDowngradeStatusPill] = useState<string | null>(null);
+  const [translatorNeedsDownload, setTranslatorNeedsDownload] = useState(false);
+  const [translatorDownloadPct, setTranslatorDownloadPct] = useState<number | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [isUpdatingSettings, setIsUpdatingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -163,7 +184,6 @@ export default function App() {
   const [transcriptProgressMsg, setTranscriptProgressMsg] = useState<string | null>(null);
   const [transcriptProgressPct, setTranscriptProgressPct] = useState<number>(20);
   const [transcriptFallbackNotice, setTranscriptFallbackNotice] = useState<string | null>(null);
-  const [dashboardFallbackUsed, setDashboardFallbackUsed] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
   const transcriptPollTokenRef = useRef<number>(0);
 
@@ -190,7 +210,10 @@ export default function App() {
 
   // Transcript Reader Preferences
   const [showFurigana, setShowFurigana] = useState(true);
+  const [showTranslation, setShowTranslation] = useState(true);
+  const [isTranslatingMaterial, setIsTranslatingMaterial] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const translateReqSeqRef = useRef(0);
 
   // Floating Dictionary State (C05 request ID + AbortController)
   const [selectedWord, setSelectedWord] = useState<string | null>(null);
@@ -235,12 +258,38 @@ export default function App() {
   const analyserNodeRef = useRef<AnalyserNode | null>(null);
   const [recordingVisualizer, setRecordingVisualizer] = useState<RecordingVisualizerState | null>(null);
   const [isPracticeDrawerOpen, setIsPracticeDrawerOpen] = useState(false);
+  const [reportActiveTab, setReportActiveTab] = useState<'shadowing' | 'qa'>('shadowing');
+  const [showStandaloneQa, setShowStandaloneQa] = useState(false);
+  const [standaloneQaReport, setStandaloneQaReport] = useState<QaEvaluationReport | null>(null);
   const coachingReqSeqRef = useRef(0);
   const coachingAbortRef = useRef<AbortController | null>(null);
 
   // Gemini Cloud Status Dialog & Active YouTube Tab (Extension)
   const [showGeminiStatus, setShowGeminiStatus] = useState(false);
   const [activeYouTubeTab, setActiveYouTubeTab] = useState<YouTubeTabInfo | null>(null);
+
+  // Lightweight caption availability probe when active YouTube tab changes
+  useEffect(() => {
+    const ext = platform.extension;
+    const vid = activeYouTubeTab?.videoId;
+    if (!ext || !vid) {
+      setActiveTabNoCaptions(false);
+      return;
+    }
+    let cancelled = false;
+    void ext
+      .checkCaptionsAvailable(vid)
+      .then((info) => {
+        if (cancelled) return;
+        setActiveTabNoCaptions(info.ok && !info.hasCaptions);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveTabNoCaptions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeYouTubeTab?.videoId]);
 
   const reportSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -260,9 +309,6 @@ export default function App() {
     try {
       const data = await platform.getSystemStatus();
       setSystemStatus(data);
-      if (data.youtubeThinkingLevel === 'medium' || data.youtubeThinkingLevel === 'high') {
-        setYoutubeThinkingLevel(data.youtubeThinkingLevel);
-      }
       if (data.shadowingDifficulty) {
         setShadowingDifficulty(normalizeShadowingDifficulty(data.shadowingDifficulty));
       }
@@ -367,6 +413,9 @@ export default function App() {
     setSelectedWord(null);
     setDictionaryResult(null);
     setLatestReport(null);
+    setReportActiveTab('shadowing');
+    setShowStandaloneQa(false);
+    setStandaloneQaReport(null);
     setActiveDiffMap({});
     setActiveDiffSegmentIds([]);
     setUrlError(null);
@@ -395,12 +444,97 @@ export default function App() {
     }
   };
 
-  const handleThinkingLevelChange = async (nextLevel: ThinkingLevel) => {
-    setYoutubeThinkingLevel(nextLevel);
-    try {
-      await platform.updateSystemSettings({ youtube_thinking_level: nextLevel });
-    } catch {
-      // Non-fatal; selected value is still sent per request
+  const handleSubtitleQualityTierChange = (nextTier: SubtitleQualityTier) => {
+    setSubtitleQualityTier(nextTier);
+    if (platform.extension) {
+      void platform.extension.setSubtitleQualityTier(nextTier).catch(() => {});
+    }
+  };
+
+  const handleToggleFuriganaPref = () => {
+    setShowFurigana((prev) => {
+      const next = !prev;
+      if (platform.extension) {
+        void platform.extension.setReaderPreferences({ showFurigana: next }).catch(() => {});
+      }
+      return next;
+    });
+  };
+
+  const handleToggleTranslationPref = () => {
+    setShowTranslation((prev) => {
+      const next = !prev;
+      if (platform.extension) {
+        void platform.extension.setReaderPreferences({ showTranslation: next }).catch(() => {});
+      }
+      return next;
+    });
+  };
+
+  const triggerMaterialTranslation = useCallback(
+    async (video: VideoMaterial, targetLocale: UiLocale, tierHint?: SubtitleQualityTier) => {
+      const ext = platform.extension;
+      if (!ext || isSameBaseLanguage(video.language, targetLocale)) return;
+      const seq = ++translateReqSeqRef.current;
+      setIsTranslatingMaterial(true);
+      try {
+        const res = await ext.ensureMaterialTranslation(
+          video,
+          targetLocale,
+          tierHint ?? subtitleQualityTier
+        );
+        if (seq !== translateReqSeqRef.current) return;
+        if (res.downgradeNotice) setDowngradeStatusPill(res.downgradeNotice);
+        if (res.translatorNeedsDownload) setTranslatorNeedsDownload(true);
+        if (!res.fromCache && res.translated) {
+          setCurrentVideo((prev) =>
+            prev && prev.videoId === video.videoId ? res.material : prev
+          );
+          setCustomVideos((prev) =>
+            prev.map((m) =>
+              m.videoId === video.videoId ? { ...m, translations: res.material.translations } : m
+            )
+          );
+        }
+      } catch {
+        // Keep reader non-blocking if translation fails
+      } finally {
+        if (seq === translateReqSeqRef.current) {
+          setIsTranslatingMaterial(false);
+        }
+      }
+    },
+    [subtitleQualityTier]
+  );
+
+  // Auto-translate on demand when Translation is ON or uiLocale changes while a lesson is open
+  useEffect(() => {
+    if (!showTranslation || !currentVideo || !platform.extension) return;
+    if (isSameBaseLanguage(currentVideo.language, locale)) return;
+    const cachedMap = currentVideo.translations?.[locale];
+    const hasAll = currentVideo.segments.every((seg) => {
+      if (cachedMap?.[seg.id]?.trim()) return true;
+      if (locale === 'en' && seg.translation?.trim()) return true;
+      return !seg.text.trim();
+    });
+    if (hasAll) return;
+    void triggerMaterialTranslation(currentVideo, locale);
+  }, [showTranslation, locale, currentVideo?.videoId, triggerMaterialTranslation]);
+
+  const handleEnableOfflineTranslator = async () => {
+    if (!currentVideo) return;
+    setTranslatorDownloadPct(0);
+    const created = await createOrDownloadTranslator(
+      currentVideo.language,
+      locale,
+      (pct) => setTranslatorDownloadPct(pct)
+    );
+    setTranslatorDownloadPct(null);
+    if (created) {
+      created.destroy?.();
+      setTranslatorNeedsDownload(false);
+      setDowngradeStatusPill(t.home.offlineTranslatorReady);
+      await triggerMaterialTranslation(currentVideo, locale, 'local');
     }
   };
 
@@ -450,7 +584,8 @@ export default function App() {
   const submitYouTubeUrl = async (rawInputUrl: string) => {
     setUrlError(null);
     setTranscriptFallbackNotice(null);
-    setDashboardFallbackUsed(false);
+    setDowngradeStatusPill(null);
+    setTranslatorNeedsDownload(false);
 
     const extractedId = extractYouTubeId(rawInputUrl);
     if (!extractedId) {
@@ -470,6 +605,7 @@ export default function App() {
         urlOrId: extractedId,
         preferredLanguage: preferredFetchLang,
         thinkingLevel: youtubeThinkingLevel,
+        subtitleQualityTier,
         uiLocale: locale,
         onProgress: (p) => {
           if (transcriptPollTokenRef.current !== pollToken) return;
@@ -480,16 +616,16 @@ export default function App() {
           if (p.fallbackNotice) {
             setTranscriptFallbackNotice(p.fallbackNotice);
           }
+          if (p.downgradeNotice) {
+            setDowngradeStatusPill(p.downgradeNotice);
+          }
+          if (p.translatorNeedsDownload) {
+            setTranslatorNeedsDownload(true);
+          }
         },
       });
       if (transcriptPollTokenRef.current !== pollToken) return;
       setTranscriptProgressPct(100);
-      if (
-        finalVideo.captionSource === 'youtube_asr' ||
-        finalVideo.captionSource === 'youtube_manual'
-      ) {
-        setDashboardFallbackUsed(true);
-      }
       const updatedCustom = await platform.storage.saveMaterial(finalVideo);
       setCustomVideos(updatedCustom);
       handleLoadVideoMaterial(finalVideo);
@@ -934,6 +1070,8 @@ export default function App() {
     coachingAbortRef.current?.abort();
 
     setLatestReport(report);
+    setReportActiveTab('shadowing');
+    setShowStandaloneQa(false);
     setActiveDiffMap({ latest: report.wordDiff });
     setActiveDiffSegmentIds(report.segmentIds);
 
@@ -954,6 +1092,45 @@ export default function App() {
     if (!report.isDemo && report.coachingStatus === 'pending') {
       void runBackgroundCoaching(report);
     }
+  };
+
+  const handleQaReportComplete = async (qaReport: QaEvaluationReport) => {
+    setStandaloneQaReport(qaReport);
+    if (latestReport && !latestReport.isDemo && latestReport.videoId === qaReport.videoId) {
+      const updatedReport: ShadowingAssessmentReport = {
+        ...latestReport,
+        qaReport,
+      };
+      setLatestReport(updatedReport);
+      const updatedHistory = await platform.storage.savePracticeReport(updatedReport);
+      setPracticeHistory(updatedHistory);
+      return;
+    }
+    const qaOnlyRecord = buildQaOnlyHistoryRecord(qaReport);
+    const updatedHistory = await platform.storage.savePracticeReport(qaOnlyRecord);
+    setPracticeHistory(updatedHistory);
+  };
+
+  const handleOpenQaFromStudio = () => {
+    if (latestReport) {
+      setReportActiveTab('qa');
+    } else {
+      setShowStandaloneQa(true);
+    }
+    setTimeout(() => {
+      reportSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 100);
+  };
+
+  const handleSeekToQaTimestamp = (sec: number) => {
+    if (!currentVideo) return;
+    setCurrentTime(sec);
+    playerHandleRef.current?.cancelSegmentRange({ pauseVideo: false });
+    playerHandleRef.current?.seekTo(sec, true);
+    playerHandleRef.current?.play();
   };
 
   const handleToggleSetting = async (patch: Record<string, boolean | string>) => {
@@ -1206,6 +1383,9 @@ export default function App() {
                 savedMaterials={customVideos}
                 isGenerating={isLoadingTranscript}
                 locale={locale}
+                subtitleQualityTier={subtitleQualityTier}
+                onSubtitleQualityTierChange={handleSubtitleQualityTierChange}
+                noCaptionsHint={activeTabNoCaptions}
                 onGenerateForActiveVideo={(_vid, url) => {
                   setUrlInput(url);
                   void submitYouTubeUrl(url);
@@ -1224,31 +1404,6 @@ export default function App() {
                 onLaunchDemoLesson={(lang) => handleLaunchDemoLesson(lang)}
                 onKeyChanged={loadSystemStatus}
               />
-            )}
-
-            {dashboardFallbackUsed && !isLoadingTranscript && (
-              <div
-                role="status"
-                data-testid="dashboard-fallback-banner"
-                className="bg-[#191b25] border border-[#f59e0b]/45 rounded-2xl px-4 py-3 flex items-start justify-between gap-3 text-xs text-[#fde68a]"
-              >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <Info className="w-4 h-4 text-[#fbbf24] shrink-0 mt-0.5" />
-                  <span className="leading-relaxed">
-                    {t.home.fallbackGeneratedBanner(
-                      systemStatus?.models?.youtube || 'gemini-4-hydrogen'
-                    )}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  aria-label={t.common.close}
-                  onClick={() => setDashboardFallbackUsed(false)}
-                  className="p-1 rounded-full text-[#fde68a]/80 hover:text-[#fde68a] hover:bg-[#282933] cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
             )}
 
             <section className="echo-home min-w-0 max-w-full">
@@ -1301,28 +1456,54 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Gemini YouTube Analysis Depth (thinking_level) */}
-                <div className="flex flex-wrap items-center gap-2.5 pt-0.5 min-w-0 max-w-full">
-                  <label htmlFor="thinking-level-select" className="shrink-0">
-                    {t.home.thinkingLabel}
-                  </label>
-                  <div className="flex-1 min-w-0 flex items-center gap-2">
-                    <select
-                      id="thinking-level-select"
-                      value={youtubeThinkingLevel}
-                      disabled={isLoadingTranscript}
-                      onChange={(e) =>
-                        void handleThinkingLevelChange(
-                          e.target.value === 'high' ? 'high' : 'medium'
-                        )
-                      }
-                      className="text-xs sm:text-sm min-w-0 max-w-full w-full"
+                {/* 3-Tier Subtitle Quality Selector (Local / Balanced / High Accuracy) */}
+                {platform.extension && (
+                  <div className="space-y-1.5 min-w-0 max-w-full">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-[#bac9cc]">
+                        {t.home.subtitleTierLabel}
+                      </label>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label={t.home.subtitleTierLabel}
+                      className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0c0e17] border border-[#3b494c]"
                     >
-                      <option value="medium">{t.home.thinkingStandard}</option>
-                      <option value="high">{t.home.thinkingHigh}</option>
-                    </select>
+                      {(
+                        [
+                          ['local', t.home.tierLocal],
+                          ['balanced', t.home.tierBalanced],
+                          ['high', t.home.tierHigh],
+                        ] as const
+                      ).map(([tierId, tierLabel]) => {
+                        const isSelected = subtitleQualityTier === tierId;
+                        return (
+                          <button
+                            key={tierId}
+                            type="button"
+                            disabled={isLoadingTranscript}
+                            aria-pressed={isSelected}
+                            onClick={() => handleSubtitleQualityTierChange(tierId)}
+                            className={`px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors truncate cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#00e5ff] text-[#001f24] shadow-[0_0_12px_rgba(0,229,255,0.2)]'
+                                : 'text-[#bac9cc] hover:text-[#e1e1ef] hover:bg-[#1d1f29]'
+                            }`}
+                          >
+                            {tierLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-[#849396] leading-snug">
+                      {subtitleQualityTier === 'local'
+                        ? t.home.tierLocalHint
+                        : subtitleQualityTier === 'high'
+                        ? t.home.tierHighHint
+                        : t.home.tierBalancedHint}
+                    </p>
                   </div>
-                </div>
+                )}
 
                 {isLoadingTranscript && (
                   <div className="space-y-2.5 pt-1 min-w-0 max-w-full overflow-hidden">
@@ -1416,12 +1597,9 @@ export default function App() {
                           <span className="font-mono-tabular text-[11px] text-[#bac9cc] truncate">
                             {t.home.linesCount(video.segments?.length || 0)}
                           </span>
-                          {(video.captionSource === 'youtube_asr' ||
-                            video.captionSource === 'youtube_manual') && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#f59e0b]/15 text-[#fde68a] border border-[#f59e0b]/35 truncate">
-                              {t.home.youtubeSubtitlesBadge}
-                            </span>
-                          )}
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#282933] text-[#c3f5ff] border border-[#3b494c] truncate">
+                            {formatTranscriptSourceTag(video.level, video.language)}
+                          </span>
                         </div>
                         <div
                           className="text-sm font-bold font-display text-[#e1e1ef] group-hover:text-[#c3f5ff] transition-colors line-clamp-2 break-words [overflow-wrap:anywhere]"
@@ -1458,7 +1636,12 @@ export default function App() {
             <p role="status" className="echo-progress">
               {t.home.materialUnavailable}
             </p>
-            <PerformanceReport report={latestReport} locale={locale} />
+            <PerformanceReport
+              report={latestReport}
+              locale={locale}
+              activeTab={reportActiveTab}
+              onTabChange={setReportActiveTab}
+            />
           </section>
         )}
 
@@ -1486,37 +1669,61 @@ export default function App() {
                   >
                     {currentVideo.language === 'ja' ? t.common.languageJaFull : t.common.languageEnFull}
                   </span>
-                  {currentVideo.level && (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#282933] text-[#e1e1ef] border border-[#3b494c] shrink-0">
-                      {currentVideo.level}
-                    </span>
-                  )}
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#282933] text-[#e1e1ef] border border-[#3b494c] shrink-0">
+                    {formatTranscriptSourceTag(currentVideo.level, currentVideo.language)}
+                  </span>
                   <span className="font-mono-tabular text-[11px] text-[#bac9cc] shrink-0">
                     {t.studio.segmentsCount(currentVideo.segments.length)}
                   </span>
                 </div>
               </div>
+              <button
+                type="button"
+                data-testid="studio-interactive-qa-btn"
+                onClick={handleOpenQaFromStudio}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[#0c0e17] hover:bg-[#282933] text-[#c3f5ff] border border-[#00e5ff]/50 flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+              >
+                <MessageCircleQuestion className="w-3.5 h-3.5 text-[#00e5ff]" />
+                <span>{t.studio.interactiveQaBtn}</span>
+              </button>
             </div>
 
-            {(currentVideo.captionSource === 'youtube_asr' ||
-              currentVideo.captionSource === 'youtube_manual') && (
+            {(downgradeStatusPill || translatorNeedsDownload) && (
               <div
                 role="status"
-                data-testid="studio-fallback-banner"
-                className="bg-[#191b25] border border-[#f59e0b]/45 rounded-2xl px-4 py-3 flex items-start gap-2.5 text-xs text-[#fde68a]"
+                data-testid="downgrade-status-pill"
+                className="bg-[#191b25] border border-[#ffb1c4]/40 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#ffb1c4]"
               >
-                <Info className="w-4 h-4 text-[#fbbf24] shrink-0 mt-0.5" />
-                <div className="space-y-0.5 min-w-0">
-                  <div className="font-semibold leading-relaxed">
-                    {t.home.fallbackGeneratedBanner(
-                      systemStatus?.models?.youtube || 'gemini-4-hydrogen'
-                    )}
-                  </div>
-                  {currentVideo.captionNote && (
-                    <div className="text-[11px] text-[#bac9cc] leading-relaxed">
-                      {currentVideo.captionNote}
-                    </div>
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="leading-snug">
+                    {downgradeStatusPill || t.home.downgradeBalancedToLocal}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {translatorNeedsDownload && (
+                    <button
+                      type="button"
+                      onClick={() => void handleEnableOfflineTranslator()}
+                      disabled={translatorDownloadPct !== null}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#00e5ff] text-[#001f24] cursor-pointer disabled:opacity-60"
+                    >
+                      {translatorDownloadPct !== null
+                        ? t.home.offlineTranslatorDownloading(translatorDownloadPct)
+                        : t.home.enableOfflineTranslator}
+                    </button>
                   )}
+                  <button
+                    type="button"
+                    aria-label={t.common.close}
+                    onClick={() => {
+                      setDowngradeStatusPill(null);
+                      setTranslatorNeedsDownload(false);
+                    }}
+                    className="p-1 rounded-full text-[#ffb1c4]/80 hover:text-[#ffb1c4] hover:bg-[#282933] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             )}
@@ -1561,6 +1768,11 @@ export default function App() {
                   selectedSegmentIds={selectedSegmentIds}
                   loopSegmentId={loopSegment?.id || null}
                   showFurigana={showFurigana}
+                  showTranslation={
+                    showTranslation && !isSameBaseLanguage(currentVideo.language, locale)
+                  }
+                  isTranslating={isTranslatingMaterial}
+                  translationsBySegmentId={currentVideo.translations?.[locale]}
                   autoScroll={autoScroll}
                   activeDiffMap={activeDiffMap}
                   activeDiffSegmentIds={activeDiffSegmentIds}
@@ -1572,7 +1784,12 @@ export default function App() {
                   onToggleLoopSegment={handleToggleLoopSegment}
                   onStartShadowingSegment={handleStartShadowingSegment}
                   onWordClick={handleWordClick}
-                  onToggleFurigana={() => setShowFurigana((v) => !v)}
+                  onToggleFurigana={handleToggleFuriganaPref}
+                  onToggleTranslation={
+                    !isSameBaseLanguage(currentVideo.language, locale)
+                      ? handleToggleTranslationPref
+                      : undefined
+                  }
                   onToggleAutoScroll={() => setAutoScroll((v) => !v)}
                   onUpdateSegment={handleUpdateSegment}
                   onAddSegmentAfter={handleAddSegmentAfter}
@@ -1712,12 +1929,46 @@ export default function App() {
               onRecordAgain={() => triggerRecordAgainRef.current?.()}
             />
 
-            {/* FULL-WIDTH S06: AI Shadowing Evaluation Report */}
-            {latestReport && (
+            {/* FULL-WIDTH S06: AI Shadowing Evaluation Report & Interactive Q&A */}
+            {latestReport ? (
               <div ref={reportSectionRef} className="pt-1">
                 <PerformanceReport
                   report={latestReport}
                   locale={locale}
+                  activeTab={reportActiveTab}
+                  onTabChange={setReportActiveTab}
+                  onStartQa={() => setReportActiveTab('qa')}
+                  qaContent={
+                    <QaSessionView
+                      material={currentVideo}
+                      scopedSegments={
+                        latestReport.segmentIds.length > 0
+                          ? currentVideo.segments.filter((s) =>
+                              latestReport.segmentIds.includes(s.id)
+                            )
+                          : targetPracticeSegments
+                      }
+                      locale={locale}
+                      difficulty={shadowingDifficulty}
+                      existingReport={latestReport.qaReport ?? standaloneQaReport}
+                      onReportComplete={handleQaReportComplete}
+                      onSeekToTimestamp={handleSeekToQaTimestamp}
+                      onPlaySegmentRange={(startSec, endSec, onDone) => {
+                        playerHandleRef.current?.playSegmentRange({
+                          startSec,
+                          endSec,
+                          onComplete: () => onDone?.(),
+                          onCancel: () => onDone?.(),
+                        });
+                      }}
+                      onStopSegmentRange={() => {
+                        playerHandleRef.current?.cancelSegmentRange({
+                          pauseVideo: true,
+                          silent: true,
+                        });
+                      }}
+                    />
+                  }
                   onRetryCoaching={
                     !latestReport.isDemo
                       ? () => void runBackgroundCoaching(latestReport)
@@ -1761,7 +2012,49 @@ export default function App() {
                   }}
                 />
               </div>
-            )}
+            ) : showStandaloneQa ? (
+              <div ref={reportSectionRef} className="pt-1">
+                <div className="bg-[#1d1f29] border border-[#3b494c] rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold font-display text-[#c3f5ff] flex items-center gap-1.5">
+                      <MessageCircleQuestion className="w-4 h-4 text-[#00e5ff]" />
+                      <span>{t.qa.title}</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={t.common.close}
+                      onClick={() => setShowStandaloneQa(false)}
+                      className="p-1 rounded-full text-[#bac9cc] hover:text-[#e1e1ef] hover:bg-[#282933] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <QaSessionView
+                    material={currentVideo}
+                    scopedSegments={targetPracticeSegments}
+                    locale={locale}
+                    difficulty={shadowingDifficulty}
+                    existingReport={standaloneQaReport}
+                    onReportComplete={handleQaReportComplete}
+                    onSeekToTimestamp={handleSeekToQaTimestamp}
+                    onPlaySegmentRange={(startSec, endSec, onDone) => {
+                      playerHandleRef.current?.playSegmentRange({
+                        startSec,
+                        endSec,
+                        onComplete: () => onDone?.(),
+                        onCancel: () => onDone?.(),
+                      });
+                    }}
+                    onStopSegmentRange={() => {
+                      playerHandleRef.current?.cancelSegmentRange({
+                        pauseVideo: true,
+                        silent: true,
+                      });
+                    }}
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
 
@@ -1808,7 +2101,7 @@ export default function App() {
                 setStorageError(t.home.removeReportError);
               }
             }}
-            onSelectReportForReview={async (rep) => {
+            onSelectReportForReview={async (rep, openTab) => {
               const targetVid =
                 customVideos.find((v) => v.videoId === rep.videoId) ||
                 (await platform.storage.getMaterialById(rep.videoId));
@@ -1834,6 +2127,8 @@ export default function App() {
                 syncLeftYouTubeTab(rep.videoId);
               }
               setLatestReport(rep);
+              setReportActiveTab(openTab ?? (rep.sessionKind === 'qa_only' ? 'qa' : 'shadowing'));
+              setShowStandaloneQa(false);
               setActiveDiffMap({ latest: rep.wordDiff });
               setActiveDiffSegmentIds(rep.segmentIds);
               setActiveTab('studio');

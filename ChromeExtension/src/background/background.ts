@@ -99,7 +99,13 @@ async function findTargetYouTubeTab(preferredTabId?: number): Promise<YouTubeTab
     currentWindow: true,
   });
   const activeYt = ytTabs.find((t) => t.active) || ytTabs[0];
-  return toYouTubeTabInfo(activeYt);
+  if (activeYt) return toYouTubeTabInfo(activeYt);
+
+  // Secondary fallback: any open YouTube tab across all windows
+  const allYtTabs = await chrome.tabs.query({
+    url: ['https://www.youtube.com/*'],
+  });
+  return toYouTubeTabInfo(allYtTabs.find((t) => t.active) || allYtTabs[0]);
 }
 
 async function notifySidePanelOfActiveTab(): Promise<void> {
@@ -177,6 +183,15 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
           if (typeof matchingTab.windowId === 'number') {
             await chrome.windows.update(matchingTab.windowId, { focused: true });
           }
+          if (req.reloadIfStale) {
+            try {
+              await chrome.tabs.sendMessage(matchingTab.id, { type: 'YT_CMD_GET_STATE' });
+            } catch {
+              await chrome.tabs.reload(matchingTab.id);
+              sendResponse({ ok: true, tabId: matchingTab.id } satisfies BackgroundResponse);
+              return;
+            }
+          }
           if (typeof req.startSec === 'number' && req.startSec > 0) {
             void chrome.tabs
               .sendMessage(matchingTab.id, {
@@ -215,12 +230,15 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
         // 3. Fallback: open a new tab if active tab is an internal browser page or unavailable
         const created = await chrome.tabs.create({ url: targetUrl.toString() });
         sendResponse({ ok: true, tabId: created.id ?? -1 } satisfies BackgroundResponse);
-      })().catch((err) =>
+      })().catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isReceivingEndMissing = /Receiving end does not exist|Could not establish connection/i.test(msg);
         sendResponse({
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        } satisfies BackgroundResponse)
-      );
+          error: msg,
+          ...(isReceivingEndMissing ? { isReceivingEndMissing: true } : {}),
+        } satisfies BackgroundResponse);
+      });
       return true;
     }
 
@@ -244,11 +262,15 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       void (async () => {
         let target: YouTubeTabInfo | null = null;
         const cmd = req.command;
-        if (cmd.type === 'YT_CMD_GET_CAPTIONS' && typeof req.tabId !== 'number') {
-          const targetVideoId = cmd.videoId;
+        const preferredVideoId =
+          req.videoId ||
+          (cmd.type === 'YT_CMD_GET_CAPTIONS' || cmd.type === 'YT_CMD_CHECK_CAPTIONS'
+            ? cmd.videoId
+            : undefined);
+        if (preferredVideoId && typeof req.tabId !== 'number') {
           const allYtTabs = await chrome.tabs.query({ url: ['https://www.youtube.com/*'] });
           const exactTab = allYtTabs.find(
-            (t) => extractYouTubeVideoIdFromUrl(t.url) === targetVideoId
+            (t) => extractYouTubeVideoIdFromUrl(t.url) === preferredVideoId
           );
           target = toYouTubeTabInfo(exactTab);
         }
@@ -264,12 +286,15 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
         }
         const bridgeResponse = await chrome.tabs.sendMessage(target.tabId, req.command);
         sendResponse({ ok: true, bridgeResponse } satisfies BackgroundResponse);
-      })().catch((err) =>
+      })().catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isReceivingEndMissing = /Receiving end does not exist|Could not establish connection/i.test(msg);
         sendResponse({
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        } satisfies BackgroundResponse)
-      );
+          error: msg,
+          ...(isReceivingEndMissing ? { isReceivingEndMissing: true } : {}),
+        } satisfies BackgroundResponse);
+      });
       return true;
     }
   }

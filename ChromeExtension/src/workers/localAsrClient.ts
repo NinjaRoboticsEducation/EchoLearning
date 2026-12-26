@@ -1,3 +1,8 @@
+import {
+  LEGACY_TRANSFORMERS_CACHE_NAME,
+  SENSEVOICE_CACHE_NAME,
+  SENSEVOICE_URLS,
+} from '../services/senseVoiceFrontend';
 import type { LanguageCode, TranscribeWordConfidence } from '../types';
 import type {
   LocalAsrMode,
@@ -8,8 +13,6 @@ import type {
 
 export type { LocalAsrMode };
 
-const WHISPER_MODEL_ID = 'onnx-community/whisper-base';
-const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
 const HF_OPTIONAL_ORIGINS = ['https://huggingface.co/*', 'https://*.hf.co/*'];
 
 interface PendingLocalJob {
@@ -112,44 +115,53 @@ async function ensureWorkerInitialized(): Promise<void> {
 }
 
 /**
- * Checks Chrome Cache Storage (`transformers-cache`) without spinning up the worker.
+ * Checks Chrome Cache Storage (`echo-sensevoice-cache`) without spinning up the worker.
  */
 export async function checkCacheStatus(_mode: LocalAsrMode = 'hard'): Promise<boolean> {
   if (typeof caches === 'undefined') return false;
   try {
-    const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-    const keys = await cache.keys();
-    const urls = keys.map((req) => req.url);
-    const whisper = urls.filter((u) => u.includes(WHISPER_MODEL_ID));
-    return (
-      whisper.some((u) => u.includes('encoder_model')) &&
-      whisper.some((u) => u.includes('decoder_model'))
-    );
+    const has = await caches.has(SENSEVOICE_CACHE_NAME);
+    if (!has) return false;
+    const cache = await caches.open(SENSEVOICE_CACHE_NAME);
+    const [m, c, t] = await Promise.all([
+      cache.match(SENSEVOICE_URLS.model),
+      cache.match(SENSEVOICE_URLS.cmvn),
+      cache.match(SENSEVOICE_URLS.tokens),
+    ]);
+    return Boolean(m && c && t);
   } catch {
     return false;
   }
 }
 
+async function measureCacheBytes(cacheName: string): Promise<number> {
+  const hasCache = await caches.has(cacheName);
+  if (!hasCache) return 0;
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  let totalBytes = 0;
+  for (const req of keys) {
+    const res = await cache.match(req);
+    if (!res) continue;
+    const lenHeader = Number(res.headers.get('content-length') || 0);
+    if (Number.isFinite(lenHeader) && lenHeader > 0) {
+      totalBytes += lenHeader;
+    } else {
+      const blob = await res.blob().catch(() => null);
+      if (blob) totalBytes += blob.size;
+    }
+  }
+  return totalBytes;
+}
+
 export async function getLocalModelCacheBytes(): Promise<number> {
   if (typeof caches === 'undefined') return 0;
   try {
-    const hasCache = await caches.has(TRANSFORMERS_CACHE_NAME);
-    if (!hasCache) return 0;
-    const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-    const keys = await cache.keys();
-    let totalBytes = 0;
-    for (const req of keys) {
-      const res = await cache.match(req);
-      if (!res) continue;
-      const lenHeader = Number(res.headers.get('content-length') || 0);
-      if (Number.isFinite(lenHeader) && lenHeader > 0) {
-        totalBytes += lenHeader;
-      } else {
-        const blob = await res.blob().catch(() => null);
-        if (blob) totalBytes += blob.size;
-      }
-    }
-    return totalBytes;
+    const [svBytes, legacyBytes] = await Promise.all([
+      measureCacheBytes(SENSEVOICE_CACHE_NAME),
+      measureCacheBytes(LEGACY_TRANSFORMERS_CACHE_NAME),
+    ]);
+    return svBytes + legacyBytes;
   } catch {
     return 0;
   }
@@ -210,7 +222,7 @@ export async function transcribeChunk(
   mode: LocalAsrMode,
   pcmFloat32: Float32Array,
   language: LanguageCode
-): Promise<{ text: string; device?: 'webgpu' | 'wasm' }> {
+): Promise<{ text: string; skipped?: boolean; device?: 'webgpu' | 'wasm' }> {
   await ensureWorkerInitialized();
   const copy = new Float32Array(pcmFloat32);
   const res = await sendWorkerRequest(
@@ -219,6 +231,7 @@ export async function transcribeChunk(
   );
   return {
     text: String(res.text || ''),
+    skipped: Boolean(res.skipped),
     device: res.device,
   };
 }
@@ -256,11 +269,38 @@ export async function clearLocalModels(): Promise<void> {
     }
   }
   if (typeof caches !== 'undefined') {
-    await caches.delete(TRANSFORMERS_CACHE_NAME).catch(() => {});
+    await Promise.all([
+      caches.delete(SENSEVOICE_CACHE_NAME).catch(() => false),
+      caches.delete(LEGACY_TRANSFORMERS_CACHE_NAME).catch(() => false),
+    ]);
   }
 }
 
+let prewarmPromise: Promise<boolean> | null = null;
+
+/**
+ * Idempotently pre-warms the SenseVoice ONNX session ONLY when the model
+ * files are already cached in `echo-sensevoice-cache`. Never triggers a
+ * remote Hugging Face download.
+ */
+export function prewarmLocalAsrModel(): Promise<boolean> {
+  if (prewarmPromise) return prewarmPromise;
+  prewarmPromise = (async () => {
+    const cached = await checkCacheStatus('hard');
+    if (!cached) return false;
+    await loadModel('hard');
+    return true;
+  })().catch((err) => {
+    console.warn('[EchoLearning SenseVoice] Pre-warm failed:', err);
+    return false;
+  }).finally(() => {
+    prewarmPromise = null;
+  });
+  return prewarmPromise;
+}
+
 export function unloadLocalAsrWorker(): void {
+  prewarmPromise = null;
   if (workerInstance) {
     for (const [id, job] of pending.entries()) {
       job.reject(new Error('Local ASR worker unloaded.'));
@@ -270,4 +310,12 @@ export function unloadLocalAsrWorker(): void {
     workerInstance = null;
     initPromise = null;
   }
+}
+
+/**
+ * Terminates the active SenseVoice worker immediately after a session finishes
+ * so WASM linear memory is reclaimed by Chrome.
+ */
+export function recycleLocalAsrWorker(): void {
+  unloadLocalAsrWorker();
 }

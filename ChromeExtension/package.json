@@ -1,7 +1,7 @@
 {
   "name": "echolearning-chrome-extension",
   "private": true,
-  "version": "1.0.1",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "clean": "rm -rf dist-extension release",
@@ -15,11 +15,12 @@
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/space-grotesk": "^5.3.1",
     "@google/genai": "^3.7.0",
-    "@huggingface/transformers": "^4.3.2",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
+    "lindera-wasm-web-ipadic": "2.0.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
+    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "tsx": "^4.23.15",

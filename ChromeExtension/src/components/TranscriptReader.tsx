@@ -31,6 +31,9 @@ interface TranscriptReaderProps {
   selectedSegmentIds: string[];
   loopSegmentId: string | null;
   showFurigana: boolean;
+  showTranslation?: boolean;
+  isTranslating?: boolean;
+  translationsBySegmentId?: Record<string, string>;
   autoScroll: boolean;
   activeDiffMap: Record<string, DiffToken[]>;
   activeDiffSegmentIds: string[];
@@ -52,6 +55,7 @@ interface TranscriptReaderProps {
     token?: WordToken
   ) => void;
   onToggleFurigana: () => void;
+  onToggleTranslation?: () => void;
   onToggleAutoScroll: () => void;
   onUpdateSegment: (updatedSegment: TranscriptSegment) => void;
   onAddSegmentAfter: (index: number) => void;
@@ -146,6 +150,9 @@ export const TranscriptReader: React.FC<TranscriptReaderProps> = ({
   selectedSegmentIds,
   loopSegmentId,
   showFurigana,
+  showTranslation = false,
+  isTranslating = false,
+  translationsBySegmentId,
   autoScroll,
   disabledControls = false,
   onSelectSegmentToSeek,
@@ -156,6 +163,7 @@ export const TranscriptReader: React.FC<TranscriptReaderProps> = ({
   onStartShadowingSegment,
   onWordClick,
   onToggleFurigana,
+  onToggleTranslation,
   onToggleAutoScroll,
   onUpdateSegment,
   onAddSegmentAfter,
@@ -288,6 +296,22 @@ export const TranscriptReader: React.FC<TranscriptReaderProps> = ({
               }`}
             >
               {t.reader.furiganaBtn}
+            </button>
+          )}
+          {onToggleTranslation && (
+            <button
+              type="button"
+              data-testid="translation-toggle"
+              aria-pressed={showTranslation}
+              onClick={onToggleTranslation}
+              className={`px-3 py-1 text-xs font-semibold rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                showTranslation
+                  ? 'bg-[#00e5ff]/20 text-[#c3f5ff] border border-[#00e5ff]/55'
+                  : 'bg-[#0c0e17] text-[#bac9cc] border border-[#3b494c] hover:border-[#00e5ff]/60 hover:text-[#e1e1ef]'
+              }`}
+            >
+              {isTranslating && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
+              <span>{t.reader.translationBtn}</span>
             </button>
           )}
           <button
@@ -611,63 +635,86 @@ export const TranscriptReader: React.FC<TranscriptReaderProps> = ({
                   </div>
                 </div>
               ) : (
-                <div
-                  className={`leading-relaxed break-words ${
-                    language === 'ja' ? 'text-lg tracking-wide' : 'text-[17px]'
-                  } text-[#e1e1ef] flex flex-wrap items-baseline gap-x-1 gap-y-1.5`}
-                >
-                  {tokens.map((tok, tIdx) => {
-                    const isPunctuationOnly = /^[.,!?;:"'()「」『』、。！？—-]+$/.test(
-                      tok.surface
-                    );
-                    if (isPunctuationOnly) {
-                      return (
-                        <span key={tIdx} className="text-[#849396] mr-0.5">
-                          {tok.surface}
-                        </span>
+                <>
+                  <div
+                    className={`leading-relaxed break-words ${
+                      language === 'ja' ? 'text-lg tracking-wide' : 'text-[17px]'
+                    } text-[#e1e1ef] flex flex-wrap items-baseline gap-x-1 gap-y-1.5`}
+                  >
+                    {tokens.map((tok, tIdx) => {
+                      const isPunctuationOnly = /^[.,!?;:"'()「」『』、。！？—-]+$/.test(
+                        tok.surface
                       );
-                    }
-
-                    const shouldRenderRuby =
-                      language === 'ja' &&
-                      showFurigana &&
-                      tok.reading &&
-                      tok.reading !== tok.surface &&
-                      /[\u4e00-\u9faf]/.test(tok.surface);
-
-                    return (
-                      <button
-                        key={tIdx}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          onWordClick(
-                            tok.surface,
-                            segment.text,
-                            segment,
-                            { x: rect.left + rect.width / 2, y: rect.bottom },
-                            tok
-                          );
-                        }}
-                        className="group relative inline-flex flex-col items-center px-1.5 py-0.5 rounded-lg hover:bg-[#00e5ff] focus-visible:outline-2 focus-visible:outline-[#00e5ff] transition-colors cursor-pointer text-left"
-                      >
-                        {shouldRenderRuby ? (
-                          <ruby className="font-medium text-[#e1e1ef] group-hover:text-[#001f24]!">
-                            {tok.surface}
-                            <rt className="text-[11px] text-[#bac9cc] group-hover:text-[#001f24]!">
-                              {tok.reading}
-                            </rt>
-                          </ruby>
-                        ) : (
-                          <span className="font-medium text-[#e1e1ef] group-hover:text-[#001f24]! border-b border-transparent group-hover:border-[#001f24]/40">
+                      if (isPunctuationOnly) {
+                        return (
+                          <span key={tIdx} className="text-[#849396] mr-0.5">
                             {tok.surface}
                           </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                        );
+                      }
+
+                      const shouldRenderRuby =
+                        language === 'ja' &&
+                        showFurigana &&
+                        tok.reading &&
+                        tok.reading !== tok.surface &&
+                        /[\u4e00-\u9faf]/.test(tok.surface);
+
+                      return (
+                        <button
+                          key={tIdx}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            onWordClick(
+                              tok.surface,
+                              segment.text,
+                              segment,
+                              { x: rect.left + rect.width / 2, y: rect.bottom },
+                              tok
+                            );
+                          }}
+                          className="group relative inline-flex flex-col items-center px-1.5 py-0.5 rounded-lg hover:bg-[#00e5ff] focus-visible:outline-2 focus-visible:outline-[#00e5ff] transition-colors cursor-pointer text-left"
+                        >
+                          {shouldRenderRuby ? (
+                            <ruby className="font-medium text-[#e1e1ef] group-hover:text-[#001f24]!">
+                              {tok.surface}
+                              <rt className="text-[11px] text-[#bac9cc] group-hover:text-[#001f24]!">
+                                {tok.reading}
+                              </rt>
+                            </ruby>
+                          ) : (
+                            <span className="font-medium text-[#e1e1ef] group-hover:text-[#001f24]! border-b border-transparent group-hover:border-[#001f24]/40">
+                              {tok.surface}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {showTranslation && (() => {
+                    const translatedLine =
+                      translationsBySegmentId?.[segment.id] ||
+                      (locale === 'en' ? segment.translation : undefined);
+                    if (translatedLine) {
+                      return (
+                        <p className="text-[15px] leading-relaxed text-[#bac9cc] mt-1.5 break-words">
+                          {translatedLine}
+                        </p>
+                      );
+                    }
+                    if (isTranslating) {
+                      return (
+                        <div
+                          aria-hidden="true"
+                          className="mt-[6px] h-3.5 w-3/4 rounded bg-[#282933] animate-pulse"
+                        />
+                      );
+                    }
+                    return null;
+                  })()}
+                </>
               )}
             </div>
           );

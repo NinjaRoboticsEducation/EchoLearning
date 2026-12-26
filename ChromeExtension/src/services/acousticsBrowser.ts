@@ -919,13 +919,13 @@ export function evaluateAcousticsAndAlignmentBrowser(params: {
 
   const diff = computeDeterministicWordDiffBrowser(targetText, cleanSpoken, language, uiLocale);
 
-  // Hard Mode (Local Whisper): flag low-confidence aligned words as stt_uncertain
+  // Hard Mode (SenseVoice-Small INT8 CTC): flag low-confidence aligned words as stt_uncertain
   if (Array.isArray(wordConfidences) && wordConfidences.length > 0) {
     const lowConfCopy: Record<UiLocale, (w: string, pct: number) => string> = {
-      en: (w, pct) => `Low Whisper confidence (${pct}%) on '${w}'; check crisp articulation.`,
-      ja: (w, pct) => `ローカルWhisperの信頼度が低めです（${pct}%：「${w}」）。子音や母音をはっきり発音しましょう。`,
-      'zh-Hant': (w, pct) => `本地 Whisper 辨識信心度較低（${pct}%：「${w}」），建議再確認咬字清晰度。`,
-      'zh-Hans': (w, pct) => `本地 Whisper 识别置信度较低（${pct}%：「${w}」），建议再确认咬字清晰度。`,
+      en: (w, pct) => `Low SenseVoice CTC confidence (${pct}%) on '${w}'; check crisp articulation.`,
+      ja: (w, pct) => `SenseVoice CTC の信頼度が低めです（${pct}%：「${w}」）。子音や母音をはっきり発音しましょう。`,
+      'zh-Hant': (w, pct) => `SenseVoice CTC 辨識信心度較低（${pct}%：「${w}」），建議再確認咬字清晰度。`,
+      'zh-Hans': (w, pct) => `SenseVoice CTC 识别置信度较低（${pct}%：「${w}」），建议再确认咬字清晰度。`,
     };
     const probs = wordConfidences.map((item) =>
       typeof item === 'number'

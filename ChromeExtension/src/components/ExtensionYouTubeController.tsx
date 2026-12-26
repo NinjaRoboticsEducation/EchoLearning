@@ -90,6 +90,7 @@ export const ExtensionYouTubeController: React.FC<ExtensionYouTubeControllerProp
   const [duration, setDuration] = useState(20);
   const visualizerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const visualizerAnimRef = useRef<number | null>(null);
+  const visualizerTranscriptRef = useRef<HTMLParagraphElement | null>(null);
 
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
@@ -121,6 +122,7 @@ export const ExtensionYouTubeController: React.FC<ExtensionYouTubeControllerProp
       try {
         const req: BackgroundRequest = {
           type: 'BG_RELAY_TO_YOUTUBE_TAB',
+          videoId,
           command,
         };
         chrome.runtime.sendMessage(req, (resp: BackgroundResponse | undefined) => {
@@ -237,6 +239,7 @@ export const ExtensionYouTubeController: React.FC<ExtensionYouTubeControllerProp
             }
           }, stepMs);
         } else {
+          onTimeUpdate(startSec);
           onPlayStateChange(true);
           void sendCommand({
             type: 'YT_CMD_PLAY_RANGE',
@@ -429,6 +432,13 @@ export const ExtensionYouTubeController: React.FC<ExtensionYouTubeControllerProp
     };
   }, [vizSessionState, analyserNodeRef]);
 
+  // Auto-scroll compact visualizer live transcript to latest accumulated text
+  useEffect(() => {
+    const el = visualizerTranscriptRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [recordingVisualizer?.liveRecognizedText]);
+
   return (
     <div className="sticky top-[64px] z-30 bg-[#191b25]/95 backdrop-blur-md border border-[#3b494c] rounded-2xl px-3 py-2.5 space-y-2 shadow-lg min-w-0 max-w-full overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 min-h-[36px]">
@@ -608,8 +618,11 @@ export const ExtensionYouTubeController: React.FC<ExtensionYouTubeControllerProp
                 height={36}
                 className="w-full h-9 bg-[#0c0e17] border border-[#3b494c] rounded-xl"
               />
-              <div className="px-2.5 py-1.5 bg-[#0c0e17] border border-[#3b494c] rounded-xl flex items-center justify-between gap-2 min-w-0">
-                <p className="text-[11px] text-[#e1e1ef] truncate min-w-0 flex-1">
+              <div className="px-2.5 py-1.5 bg-[#0c0e17] border border-[#3b494c] rounded-xl flex items-start justify-between gap-2 min-w-0">
+                <p
+                  ref={visualizerTranscriptRef}
+                  className="text-[11px] text-[#e1e1ef] max-h-14 overflow-y-auto transcript-scroll leading-snug break-words min-w-0 flex-1"
+                >
                   {recordingVisualizer.liveRecognizedText?.trim() ||
                     (recordingVisualizer.difficulty === 'hard'
                       ? t.shadowing.localWhisperPlaceholder
