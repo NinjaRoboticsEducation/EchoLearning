@@ -4,7 +4,7 @@
     "description": "Extension name shown in Chrome Web Store and chrome://extensions"
   },
   "extDesc": {
-    "message": "字幕を読むだけで終わらせない。いつものYouTube動画で英語・日本語を声に出して練習。正直なAI発音採点と対話Q&Aで「話せる」へ。",
+    "message": "字幕を読むだけで終わらせない。好きなYouTube動画で英語・日本語の会話練習。まねして話して、録音、採点、クイズまで。",
     "description": "Short description shown in Chrome Web Store (max 132 chars)"
   },
   "actionTitle": {

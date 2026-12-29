@@ -4,7 +4,7 @@
     "description": "Extension name shown in Chrome Web Store and chrome://extensions"
   },
   "extDesc": {
-    "message": "Stop just reading YouTube subtitles. Practice English & Japanese speaking with honest AI voice coaching and live Q&A.",
+    "message": "Stop just reading YouTube subtitles. Turn videos into English & Japanese speaking practice: shadow, record, get feedback, and quiz.",
     "description": "Short description shown in Chrome Web Store (max 132 chars)"
   },
   "actionTitle": {

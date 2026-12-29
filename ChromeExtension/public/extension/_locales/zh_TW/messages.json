@@ -4,7 +4,7 @@
     "description": "Extension name shown in Chrome Web Store and chrome://extensions"
   },
   "extDesc": {
-    "message": "別只盯著 YouTube 字幕看！用喜歡的影片開口練英文與日文，搭配不美化發音的 AI 評分與即時互動問答，真的練出流利口說。",
+    "message": "別再只盯著 YouTube 字幕看！把喜歡的 YouTube 影片變成英語、日語口說練習：跟讀、錄音、看回饋，再來個小測驗。",
     "description": "Short description shown in Chrome Web Store (max 132 chars)"
   },
   "actionTitle": {

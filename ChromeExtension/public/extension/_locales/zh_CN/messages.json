@@ -4,7 +4,7 @@
     "description": "Extension name shown in Chrome Web Store and chrome://extensions"
   },
   "extDesc": {
-    "message": "别只盯着 YouTube 字幕看了！用爱看的视频开口练英语和日语，不美颜发音的 AI 评分加实时互动问答，真正练出流利口语。",
+    "message": "别只盯着 YouTube 字幕看了！把喜欢的 YouTube 视频变成英语、日语口语练习：跟读、录音、看反馈，再来个小测验。",
     "description": "Short description shown in Chrome Web Store (max 132 chars)"
   },
   "actionTitle": {
